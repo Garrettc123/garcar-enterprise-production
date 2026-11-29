@@ -1,9 +1,6 @@
 """Offline migration: never read live DB, never export an active tenant."""
-import hashlib
 import json
-import os
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
 import pytest
 

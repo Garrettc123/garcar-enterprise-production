@@ -8,8 +8,6 @@ from __future__ import annotations
 import hmac
 import json
 import os
-from pathlib import Path
-import sqlite3
 
 from fastapi import APIRouter, Request, Query
 from fastapi.responses import JSONResponse

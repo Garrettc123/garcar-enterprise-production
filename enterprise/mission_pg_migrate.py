@@ -16,7 +16,7 @@ import json
 import os
 from pathlib import Path
 
-from .mission_control import MissionControl, MissionConflict, MissionDenied, MissionError, _canonical, _digest, _iso, _valid_sha, _validate_tenant
+from .mission_control import MissionControl, MissionConflict, MissionDenied, _digest, _iso, _valid_sha, _validate_tenant
 from .mission_ops import _verify_database, _write_private
 from .mission_pg import MissionPgControl
 
