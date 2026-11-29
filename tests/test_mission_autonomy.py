@@ -1,12 +1,11 @@
 """Autonomy boundaries tested using isolated local evidence, no provider calls."""
-from datetime import datetime, timezone
 import hashlib
 import json
 from pathlib import Path
 
 import pytest
 
-from enterprise.mission_autonomy import run_bounded, ACK, AUTONOMY_MODE
+from enterprise.mission_autonomy import run_bounded, AUTONOMY_MODE
 from enterprise.mission_control import MissionControl, MissionDenied, MissionError
 
 
