@@ -71,9 +71,18 @@ def run_bounded(*, control: object, tenant: str, worker_id: str,
         if totals["failed"]:
             totals["halt_reason"] = "sweep_failed_requires_operator_review"
             break
+        if result.get("inspected") == 0:
+            # A cron-invoked worker must not idle for hours (and incur
+            # unnecessary cloud charges) when no approved jobs exist.
+            totals["halt_reason"] = "no_approved_steps"
+            break
+        if result["succeeded"] == 0 and result["skipped"] > 0:
+            # Avoid retrying missing/unusable private evidence repeatedly.
+            totals["halt_reason"] = "approved_evidence_requires_operator_review"
+            break
         if tick + 1 < max_cycles:
             sleeper(interval_seconds)
-    if totals["halt_reason"]:
+    if totals["halt_reason"] and totals["halt_reason"] != "no_approved_steps":
         totals["status"] = "stopped_for_review"
     return totals
 

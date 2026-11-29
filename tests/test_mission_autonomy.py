@@ -43,6 +43,7 @@ def test_no_execution_without_approved_step(local):
     result = runner(local)
     assert result["cycles"] == 1 and result["succeeded"] == 0
     assert result["external_actions"] == 0
+    assert result["halt_reason"] == "no_approved_steps"
     assert not list(local[2].iterdir())
 
 
@@ -64,8 +65,9 @@ def test_finite_cycles_no_resends(local):
     sleeps=[]
     result=run_bounded(control=c,tenant="garcar",worker_id="worker-autonomy-0001",
        input_dir=local[1],output_dir=local[2],max_cycles=3,sleeper=sleeps.append)
-    assert result["cycles"] == 3 and result["succeeded"] == 1
-    assert sleeps == [60,60]
+    assert result["cycles"] == 2 and result["succeeded"] == 1
+    assert result["halt_reason"] == "no_approved_steps"
+    assert sleeps == [60]
 
 
 def test_tenant_suspension_stops_before_work(local):
@@ -84,7 +86,9 @@ def test_audit_integrity_failclosed(local, monkeypatch):
 
 
 def test_operator_stop_interrupts_between_sweeps(local):
-    c,src,dst,_=local
+    c,src,dst,step_id=local
+    c.decide(tenant="garcar",step_id=step_id,approve=True,
+             decision_note="Approved internal action before operator stop")
     outcomes=iter([False,True])
     result=run_bounded(control=c,tenant="garcar",worker_id="worker-autonomy-0001",
        input_dir=src,output_dir=dst,max_cycles=3,sleeper=lambda x:None,
