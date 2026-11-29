@@ -1,17 +1,35 @@
-"""Strictly authenticated payment handoff, not an independent Stripe revenue source."""
+"""Private fulfillment handoff and bounded Mission Control API.
+
+Handoff receipt is NOT Stripe reconciliation, a succeeded payment, or customer
+fulfillment. Network-exposed actions remain explicitly unavailable.
+"""
 from __future__ import annotations
+
 import hmac
 import os
 from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+
 from .contracts import BadHandoff, parse_handoff, MAX_BODY_BYTES
 from .db import PayloadConflict, check_ready, record_receipt
+from .http_guard import RequestGuard
 
 app = FastAPI(title="Garcar fulfillment intake", docs_url=None, redoc_url=None, openapi_url=None)
+# This is local defense-in-depth; ingress must enforce distributed quotas and TLS.
+app.add_middleware(RequestGuard)
+
+
+@app.exception_handler(RequestValidationError)
+async def private_validation_error(_request: Request, _exc: RequestValidationError):
+    """Pydantic's normal errors can echo buyer data and lease-token inputs."""
+    return JSONResponse(status_code=422, content={"error": "invalid_request"})
+
 
 @app.get("/health")
 def health():
     return {"status": "alive", "fulfillment_proven": False}
+
 
 @app.get("/readyz")
 def ready():
@@ -24,20 +42,22 @@ def ready():
         pass
     return JSONResponse(status_code=503, content={"status": "not_ready", "reason": "database_unavailable"})
 
+
 @app.post("/v1/fulfillment")
 @app.post("/api/fulfillment")
 async def accept_handoff(request: Request):
     token = os.environ.get("FULFILLMENT_WEBHOOK_TOKEN", "")
     if len(token) < 32:
         return JSONResponse(status_code=503, content={"error": "receiver_not_configured"})
-    authorization = request.headers.get("authorization", "")
-    if not hmac.compare_digest(authorization, "Bearer " + token):
+    if not hmac.compare_digest(request.headers.get("authorization", ""), "Bearer " + token):
         return JSONResponse(status_code=401, content={"error": "unauthorized"})
     if request.headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
         return JSONResponse(status_code=415, content={"error": "unsupported_media_type"})
-    if int(request.headers.get("content-length", "0") or 0) > MAX_BODY_BYTES:
-        return JSONResponse(status_code=413, content={"error": "payload_too_large"})
+    # RequestGuard enforces a bounded stream even without Content-Length.
+    # Keep an independent size check at the sensitive handler boundary.
     body = await request.body()
+    if len(body) > MAX_BODY_BYTES:
+        return JSONResponse(status_code=413, content={"error": "payload_too_large"})
     try:
         message, digest = parse_handoff(body, request.headers.get("idempotency-key", ""))
     except BadHandoff as exc:
@@ -56,6 +76,6 @@ async def accept_handoff(request: Request):
         "revenue_verification": "upstream_stripe_reconciliation_required",
     })
 
-# Isolated, separately authenticated advisory mission-control interface.
+
 from .mission_api import router as mission_router
 app.include_router(mission_router)
