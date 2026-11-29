@@ -1,0 +1,23 @@
+name: Stripe paid-review gate (offline)
+on:
+  pull_request:
+    paths:
+      - 'fulfillment/stripe_paid_gate.py'
+      - 'fulfillment/PAYMENT_TO_DELIVERY_RUNBOOK.md'
+      - 'tests/test_stripe_paid_gate.py'
+      - '.github/workflows/stripe-paid-gate-ci.yml'
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m compileall -q fulfillment/stripe_paid_gate.py tests/test_stripe_paid_gate.py
+      - run: python -m unittest discover -s tests -p test_stripe_paid_gate.py -v
