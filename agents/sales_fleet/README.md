@@ -50,7 +50,7 @@ A reachable edge does not prove valid webhooks, paid charges, or fulfilled order
 
 ## GitHub Action
 
-`.github/workflows/sales-fleet.yml` runs on schedule + manual dispatch.
+`.github/workflows/sales-fleet.yml` is **manual dispatch only**; its old schedule remains disabled. No unattended outbound is enabled by this PR.
 Default is dry-run. Set secrets + live input only when ready to send.
 
 ## Deliverability and source integrity
