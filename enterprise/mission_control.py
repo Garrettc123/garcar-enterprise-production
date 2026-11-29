@@ -70,6 +70,32 @@ CREATE TABLE IF NOT EXISTS mission_events (
 """
 
 
+TENANT_SCHEMA = """
+CREATE TABLE IF NOT EXISTS tenant_runtime (
+ tenant TEXT PRIMARY KEY,
+ suspended INTEGER NOT NULL DEFAULT 0 CHECK(suspended IN (0,1)),
+ revision INTEGER NOT NULL DEFAULT 0,
+ updated_at TEXT NOT NULL,
+ reason_sha256 TEXT NOT NULL,
+ event_count INTEGER NOT NULL DEFAULT 0,
+ last_hash TEXT NOT NULL DEFAULT '0000000000000000000000000000000000000000000000000000000000000000'
+);
+CREATE TABLE IF NOT EXISTS tenant_events (
+ tenant TEXT NOT NULL,
+ seq INTEGER NOT NULL,
+ kind TEXT NOT NULL,
+ recorded_at TEXT NOT NULL,
+ payload TEXT NOT NULL,
+ prev_hash TEXT NOT NULL,
+ event_hash TEXT NOT NULL,
+ PRIMARY KEY(tenant, seq),
+ FOREIGN KEY (tenant) REFERENCES tenant_runtime(tenant)
+);
+"""
+MAX_PENDING_STEPS = 500
+
+
+
 class MissionError(ValueError):
     pass
 
@@ -140,7 +166,7 @@ class MissionControl:
         os.close(fd)
         try:
             with self._tx() as db:
-                db.executescript(DDL)
+                db.executescript(DDL + TENANT_SCHEMA)
         except BaseException:
             self.path.unlink(missing_ok=True)
             raise
@@ -170,6 +196,131 @@ class MissionControl:
             raise
         finally:
             db.close()
+
+    def migrate_runtime_schema(self) -> dict:
+        """Explicit, idempotent v2 migration. Existing tenants start SUSPENDED.
+
+        Run only on the owner-operated private DB after taking a verified
+        backup. Never silently upgrade or resume a previously active tenant.
+        """
+        with self._tx() as db:
+            for statement in TENANT_SCHEMA.split(";"):
+                if statement.strip():
+                    db.execute(statement)
+            existing = [r[0] for r in db.execute("SELECT DISTINCT tenant FROM missions")]
+            created = 0
+            for tenant in existing:
+                cursor = db.execute("""INSERT OR IGNORE INTO tenant_runtime
+                    (tenant,suspended,updated_at,reason_sha256)
+                    VALUES (?,1,?,?)""", (tenant, _iso(),hashlib.sha256(b"migration_hard_stop").hexdigest()))
+                if cursor.rowcount:
+                    created += 1
+                    self._tenant_event(db, tenant, "TENANT_MIGRATED_SUSPENDED",
+                                       {"existing_missions": True})
+            return {"schema": "v2", "tenants_newly_suspended": created,
+                    "existing_tenants_seen": len(existing)}
+
+    @staticmethod
+    def _tenant_event(db: sqlite3.Connection, tenant: str, kind: str,
+                      payload: dict, now: datetime | None = None) -> None:
+        current = db.execute("SELECT event_count,last_hash FROM tenant_runtime WHERE tenant=?", (tenant,)).fetchone()
+        if current is None:
+            raise MissionDenied("tenant_not_provisioned")
+        count = current["event_count"]
+        prev = current["last_hash"]
+        actual = db.execute("SELECT event_hash FROM tenant_events WHERE tenant=? ORDER BY seq DESC LIMIT 1",(tenant,)).fetchone()
+        if (count == 0 and actual is not None) or (count > 0 and (actual is None or actual[0] != prev)):
+            raise MissionDenied("tenant_event_history_integrity_failure")
+        entry = {"tenant": tenant,"seq":count+1,"kind":kind,"recorded_at":_iso(now),
+                 "payload":payload,"prev_hash":prev}
+        digest = _digest(entry)
+        db.execute("""INSERT INTO tenant_events(tenant,seq,kind,recorded_at,payload,prev_hash,event_hash)
+                      VALUES (?,?,?,?,?,?,?)""",(tenant,count+1,kind,entry["recorded_at"],_canonical(payload),prev,digest))
+        db.execute("UPDATE tenant_runtime SET event_count=?,last_hash=? WHERE tenant=?",(count+1,digest,tenant))
+
+    @staticmethod
+    def _tenant_active_locked(db: sqlite3.Connection, tenant: str) -> None:
+        row = db.execute("SELECT suspended,event_count,last_hash FROM tenant_runtime WHERE tenant=?",(tenant,)).fetchone()
+        if row is None:
+            raise MissionDenied("tenant_runtime_not_provisioned")
+        tip = db.execute("""SELECT seq,event_hash FROM tenant_events WHERE tenant=?
+                             ORDER BY seq DESC LIMIT 1""",(tenant,)).fetchone()
+        if ((row["event_count"]==0 and (tip is not None or row["last_hash"]!=EMPTY_HASH)) or
+            (row["event_count"]>0 and (tip is None or tip["seq"]!=row["event_count"] or
+                                         not hmac.compare_digest(tip["event_hash"],row["last_hash"])))):
+            raise MissionDenied("tenant_control_audit_unverified")
+        if row["suspended"]:
+            raise MissionDenied("tenant_execution_suspended")
+
+    def tenant_status(self, *, tenant: str) -> dict:
+        _validate_tenant(tenant)
+        with closing(self._connect()) as db:
+            row = db.execute("""SELECT suspended,revision,event_count,last_hash,updated_at
+                                FROM tenant_runtime WHERE tenant=?""",(tenant,)).fetchone()
+            if row is None:
+                raise MissionDenied("tenant_runtime_not_provisioned")
+            return {"tenant":tenant,"execution_suspended":bool(row["suspended"]),
+                    "revision":row["revision"],"event_count":row["event_count"],
+                    "last_hash":row["last_hash"],"updated_at":row["updated_at"],
+                    "external_execution_enabled":False}
+
+    def tenant_timeline(self, *, tenant: str) -> dict:
+        _validate_tenant(tenant)
+        with closing(self._connect()) as db:
+            row = db.execute("SELECT event_count,last_hash FROM tenant_runtime WHERE tenant=?",(tenant,)).fetchone()
+            if row is None:
+                raise MissionDenied("tenant_runtime_not_provisioned")
+            entries=[dict(v) for v in db.execute("""SELECT seq,kind,recorded_at,payload,prev_hash,event_hash
+                    FROM tenant_events WHERE tenant=? ORDER BY seq""",(tenant,))]
+        prev=EMPTY_HASH
+        verified=True
+        for idx,e in enumerate(entries,1):
+            try:
+                payload=json.loads(e["payload"])
+                check=_digest({"tenant":tenant,"seq":e["seq"],"kind":e["kind"],
+                    "recorded_at":e["recorded_at"],"payload":payload,"prev_hash":e["prev_hash"]})
+            except (ValueError,TypeError):
+                verified=False
+                break
+            if idx!=e["seq"] or e["prev_hash"]!=prev or e["event_hash"]!=check:
+                verified=False
+                break
+            prev=check
+        if len(entries)!=row["event_count"] or prev!=row["last_hash"]:
+            verified=False
+        return {"tenant":tenant,"verified":verified,"event_count":len(entries),
+                "last_hash":prev if verified else None}
+
+    def set_tenant_suspension(self, *, tenant: str, suspended: bool, reason: str,
+                              now: datetime | None = None) -> dict:
+        """Operator-only atomic stop/resume. Stop revokes ALL running leases."""
+        _validate_tenant(tenant)
+        if type(suspended) is not bool or not isinstance(reason,str) or not 8<=len(reason.strip())<=240:
+            raise MissionError("invalid_tenant_control_decision")
+        t=_utc(now)
+        with self._tx() as db:
+            row=db.execute("SELECT suspended,revision FROM tenant_runtime WHERE tenant=?",(tenant,)).fetchone()
+            if row is None:
+                raise MissionDenied("tenant_runtime_not_provisioned")
+            if bool(row["suspended"])==suspended:
+                return {"tenant":tenant,"execution_suspended":suspended,"revoked_leases":0,
+                        "revision":row["revision"],"duplicate":True}
+            # Every suspended transition and revocation is in one serialized DB TX.
+            db.execute("""UPDATE tenant_runtime SET suspended=?,revision=revision+1,
+                updated_at=?,reason_sha256=? WHERE tenant=?""",(int(suspended),_iso(t),
+                hashlib.sha256(reason.strip().encode()).hexdigest(),tenant))
+            affected=[]
+            if suspended:
+                affected=[dict(r) for r in db.execute("SELECT id,mission_id FROM steps WHERE tenant=? AND status='RUNNING'",(tenant,))]
+                db.execute("""UPDATE steps SET status='REJECTED',lease_token_hash=NULL,lease_expires_at=NULL
+                    WHERE tenant=? AND status='RUNNING'""",(tenant,))
+                for item in affected:
+                    self._event(db,tenant,item["mission_id"],"STEP_REVOKED_BY_TENANT_STOP",
+                                {"step_id":item["id"]},now=t)
+            self._tenant_event(db,tenant,"TENANT_SUSPENDED" if suspended else "TENANT_RESUMED",
+                               {"revoked_leases":len(affected),"reason_sha256":hashlib.sha256(reason.strip().encode()).hexdigest()},now=t)
+            return {"tenant":tenant,"execution_suspended":suspended,
+                    "revoked_leases":len(affected),"revision":row["revision"]+1,"duplicate":False}
 
     @staticmethod
     def _event(db: sqlite3.Connection, tenant: str, mission_id: str, kind: str,
@@ -217,6 +368,8 @@ class MissionControl:
         objective = objective.strip()
         incoming = _digest({"objective": objective, "evidence_sha256": evidence_sha256})
         with self._tx() as db:
+            db.execute("""INSERT OR IGNORE INTO tenant_runtime(tenant,suspended,updated_at,reason_sha256)
+                          VALUES (?,0,?,?)""",(tenant,_iso(now),EMPTY_HASH))
             row = db.execute("SELECT * FROM missions WHERE tenant=? AND idempotency_key=?",
                              (tenant, idempotency_key)).fetchone()
             if row:
@@ -248,6 +401,10 @@ class MissionControl:
                 if row["capability"] != capability or not hmac.compare_digest(row["input_sha256"],input_sha256):
                     raise MissionConflict("action_idempotency_conflict")
                 return {"step_id":row["id"], "status":row["status"], "duplicate":True}
+            count=db.execute("""SELECT COUNT(*) FROM steps WHERE tenant=? AND status IN
+                    ('WAITING_APPROVAL','READY','RUNNING')""",(tenant,)).fetchone()[0]
+            if count >= MAX_PENDING_STEPS:
+                raise MissionDenied("tenant_pending_step_quota_exhausted")
             sid = "stp_" + uuid4().hex
             db.execute("""INSERT INTO steps(id,tenant,mission_id,action_key,capability,input_sha256,status,created_at)
                    VALUES(?,?,?,?,?,?,'WAITING_APPROVAL',?)""",
@@ -290,6 +447,7 @@ class MissionControl:
                       worker_id: str, seconds: int, now: datetime) -> dict:
         t = now
         step_id = step["id"]
+        MissionControl._tenant_active_locked(db,tenant)
         if step["status"] == "RUNNING":
             if not step["lease_expires_at"] or datetime.fromisoformat(step["lease_expires_at"]) > t:
                 raise MissionConflict("step_lease_active")
@@ -476,6 +634,6 @@ class MissionControl:
         try:
             with closing(self._connect()) as db:
                 return all(db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone()
-                           for table in ("missions","steps","mission_events"))
+                           for table in ("missions","steps","mission_events","tenant_runtime","tenant_events"))
         except (MissionDenied,sqlite3.Error,OSError):
             return False

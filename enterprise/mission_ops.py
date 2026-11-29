@@ -56,7 +56,16 @@ def _verify_database(control: MissionControl) -> dict:
     for tenant, mission_id in missions:
         if not control.timeline(tenant=tenant,mission_id=mission_id)["verified"]:
             raise MissionDenied("tampered_audit_chain")
-    return {"missions_verified":len(missions)}
+    with closing(control._connect()) as db:
+        legacy_schema = not db.execute("""SELECT name FROM sqlite_master
+          WHERE type='table' AND name='tenant_runtime'""").fetchone()
+        tenants=[] if legacy_schema else [r[0] for r in
+                    db.execute("SELECT tenant FROM tenant_runtime ORDER BY tenant")]
+    for tenant in tenants:
+        if not control.tenant_timeline(tenant=tenant)["verified"]:
+            raise MissionDenied("tampered_tenant_control_chain")
+    return {"missions_verified":len(missions),"tenant_control_chains_verified":len(tenants),
+            "legacy_schema":legacy_schema}
 
 
 def backup(control: MissionControl, destination: Path) -> dict:
@@ -151,3 +160,49 @@ def verify_checkpoint(*, control: MissionControl, source: Path,
             raise MissionDenied("checkpoint_database_mismatch")
     return {"verified":True,"mission_id":payload["mission_id"],"sequence":payload["last_sequence"],
             "external_anchor_verified":False}
+
+
+def rehearse_restore(*, backup_file: Path, destination: Path,
+                     expected_sha256: str) -> dict:
+    """Offline restore rehearsal into a NEW private file, never live DB.
+
+    Checks the provided backup digest BEFORE copying; then validates SQLite
+    integrity and all available mission/tenant chains on the restored copy.
+    The signature/digest must be retained independently by the operator.
+    """
+    if (not isinstance(expected_sha256,str) or len(expected_sha256)!=64 or
+            any(c not in "0123456789abcdef" for c in expected_sha256)):
+        raise MissionDenied("expected_verified_backup_sha256_required")
+    if not backup_file.is_absolute() or not backup_file.is_file() or backup_file.is_symlink():
+        raise MissionDenied("private_backup_file_unavailable")
+    if os.name == "posix" and backup_file.stat().st_mode & 0o077:
+        raise MissionDenied("private_backup_permissions_required")
+    digest=hashlib.sha256()
+    with open(backup_file,"rb") as source:
+        while True:
+            chunk=source.read(1024*1024)
+            if not chunk:
+                break
+            digest.update(chunk)
+    if not hmac.compare_digest(digest.hexdigest(),expected_sha256):
+        raise MissionDenied("backup_digest_mismatch")
+    target=_private_new_file(destination)
+    if target.resolve()==backup_file.resolve():
+        raise MissionDenied("source_destination_must_differ")
+    flags=os.O_WRONLY|os.O_CREAT|os.O_EXCL
+    if hasattr(os,"O_NOFOLLOW"):
+        flags|=os.O_NOFOLLOW
+    fd=os.open(target,flags,0o600)
+    os.close(fd)
+    try:
+        with closing(sqlite3.connect(backup_file.as_uri()+"?mode=ro",uri=True)) as src:
+            with closing(sqlite3.connect(target.as_uri()+"?mode=rw",uri=True)) as dest:
+                src.backup(dest,pages=128,sleep=0.05)
+        validation=_verify_database(MissionControl(target))
+        restored_hash=hashlib.sha256(target.read_bytes()).hexdigest()
+    except BaseException:
+        target.unlink(missing_ok=True)
+        raise
+    return {"rehearsal_passed":True,"restored_database_path":str(target),
+            "restored_sha256":restored_hash,**validation,
+            "production_recovery_certified":False,"offsite_backup_proven":False}

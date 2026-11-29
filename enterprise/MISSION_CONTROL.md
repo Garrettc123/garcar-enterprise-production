@@ -159,3 +159,91 @@ not a substitute for production verification. Existing GAR-530 approvals still
 apply at every eventual send or charge boundary; Mission Control decisions
 **never authorize an external side effect**. Do not deploy or merge until all
 required checks pass on the exact commit.
+
+
+## Enterprise v2 reliability/security upgrade (2026-11-29)
+
+The existing X55 single-node mission engine now gains an **atomic tenant execution
+state** stored in the same private SQLite database as approved work. These are
+additional defense-in-depth controls, NOT a certificate of production readiness:
+
+- **Tenant-bound operator stop/resume**: only a tenant's operator bearer can
+  suspend or resume that tenant through
+  `POST /v1/mission-control/tenants/{tenant}/runtime/suspend` or `/resume`, with
+  JSON `{"reason":"at least eight characters"}`. A stop revokes every active
+  lease inside the same SQLite transaction and appends mission and tenant audit
+  records. Other tenants remain unaffected.
+- **Atomic lease gate**: both explicit leases and atomic `claim-next` check the
+  tenant's database suspension state under the active write transaction. A
+  previously-issued worker token cannot complete a revoked job. A kill-file
+  remains an independent, extra local gate but is not the sole guard.
+- **Tenant audit chain**: stop/resume reasons are SHA-256 digested (raw reason
+  is not persisted). Tenant security events are SHA-256 linked, and an
+  independent runtime tip/sequence rejects naive deletion of those events.
+  This remains **administrator-mutable**, not WORM or external attestation.
+- **Workload admission**: each tenant is limited to 500 waiting/ready/running
+  steps; admission uses the same serialized transaction as step creation.
+  Retired/terminal work is not counted toward the pending cap. This is **not**
+  an HTTP brute-force or global resource quota.
+- **Privileged recovery rehearsal**: a private, SHA-256 checked backup can be
+  restored into a **new private file**, then verified for database integrity,
+  per-mission timeline integrity and tenant-control chain integrity. It never
+  overwrites a live DB and does not prove offsite DR or your RTO/RPO.
+- **Explicit legacy migration**: migration from previous X55 DBs is manual,
+  not triggered by HTTP or by starting a worker. Existing tenants are inserted
+  as **SUSPENDED**. The operator must review the migration and explicitly
+  resume each tenant; no implicit reactivation after restart.
+
+### Upgrade safely from an existing X55 SQLite database
+
+1. Pause local advisory workers and establish exclusive operational custody of
+   the private persistent volume. Record a snapshot/verified backup outside Git.
+2. Run a private backup on an existing DB (the new backup tool supports the
+   old schema for this purpose):
+
+```bash
+python -m enterprise.mission_ops_cli --db /private/garcar/mission.sqlite backup \
+  --output /private/backups/pre-v2.sqlite
+```
+
+3. Record the returned `sha256` away from the mutable machine. Rehearse the
+   restore with exactly that digest:
+
+```bash
+python -m enterprise.mission_ops_cli --db /private/garcar/mission.sqlite \
+  rehearse-restore --input /private/backups/pre-v2.sqlite \
+  --output /private/backups/rehearsal-v2.sqlite --sha256 <REAL_BACKUP_SHA256>
+```
+
+4. Only after the backup/rehearsal succeeds, explicitly upgrade:
+
+```bash
+python -m enterprise.mission_ops_cli --db /private/garcar/mission.sqlite \
+  upgrade-runtime --acknowledge-verified-backup
+```
+
+5. Confirm each tenant's runtime state is `execution_suspended:true` and
+   verify `/runtime/audit`. Resume **only the verified, authorized tenant**
+   using that tenant's operator token after its risk and source evidence review.
+   The `/readyz` endpoint tests DB/schema/secret readiness, not whether tenant
+   execution is enabled, and it is NOT an SLA certificate.
+
+### API lifecycle examples (no external action)
+
+`GET /v1/mission-control/tenants/{tenant}/runtime` and
+`GET /v1/mission-control/tenants/{tenant}/runtime/audit` are operator-only.
+Worker bearer tokens cannot read the tenant control plane or stop/resume it.
+All action types remain restricted to internal advisory capabilities; the
+existing GAR-530 permission gate remains mandatory for any future provider-side
+send, charge, contract, payout or deployment adapter.
+
+### Important remaining production requirements
+
+**Still single-node and local-only.** Multi-region or horizontal execution
+requires a transactionally-equivalent PostgreSQL store, tenant-scoped external
+identity/authorization, managed secret rotation, separate supervisory roles,
+network and request rate controls, SIEM audit delivery, signed offsite immutable
+checkpoints, encrypted and exercised offsite backups, synthetic-free SLO
+observability, alerting, tenant provisioning/deprovisioning controls, and
+operational runbooks. Design/implementation tests are not evidence of SOC 2
+certification, payment capture, customer fulfillment or uptime guarantees.
