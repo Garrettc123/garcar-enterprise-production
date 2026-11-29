@@ -99,3 +99,13 @@ def test_output_private_and_no_overwrite(tmp_path, monkeypatch):
     assert json.loads(out.read_text())["packets"][0]["status"] == "OWNER_REVIEW"
     with pytest.raises(MissionInputError, match="output_already_exists"):
         prepare_file(inp, out)
+
+
+def test_customer_packet_must_not_be_written_inside_repository(tmp_path):
+    repo = tmp_path / "checkout"
+    (repo / ".git").mkdir(parents=True)
+    inp = tmp_path / "source.json"
+    inp.write_text("[]")
+    with pytest.raises(MissionInputError, match="private_output_inside_git_repo"):
+        prepare_file(inp, repo / "review.json")
+    assert not (repo / "review.json").exists()

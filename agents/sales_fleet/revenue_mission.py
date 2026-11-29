@@ -141,6 +141,11 @@ def prepare_file(source: Path, output: Path) -> dict:
         raise MissionInputError("missing_or_oversized_input")
     if output.exists():
         raise MissionInputError("output_already_exists")
+    # Buyer contacts must never be written into a Git checkout, even if
+    # the operator accidentally supplies a path inside this repository.
+    location = output.resolve(strict=False)
+    if any((parent / ".git").exists() for parent in location.parents):
+        raise MissionInputError("private_output_inside_git_repo")
     try:
         data = json.loads(source.read_text(encoding="utf-8"))
     except (OSError, UnicodeError, ValueError) as exc:

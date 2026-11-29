@@ -54,6 +54,10 @@ def require_offer(key: object) -> Offer:
 
 def company_suppression(company: object) -> str | None:
     name = normalized(company)
+    # Company-controlled fields enter the outbound subject line; refuse
+    # carriage returns, line feeds and other control characters.
+    if any(ord(c) < 32 or ord(c) == 127 for c in str(company or "")):
+        return "unsafe_company_header"
     if not name or name in {"unknown", "unknown co", "n/a"}:
         return "unverified_company"
     if name in KNOWN_COMPANY_HOLDS or name in _env_entries("FLEET_SUPPRESSED_COMPANIES"):

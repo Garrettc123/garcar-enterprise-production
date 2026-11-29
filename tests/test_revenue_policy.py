@@ -116,3 +116,8 @@ def test_workflow_wires_verified_recipients_without_disabling_approval_gate():
     assert "secrets.APPROVAL_VERIFY_KEY" in workflow
     assert "workflow_dispatch:" in workflow
     assert "cron:" not in workflow
+
+
+def test_header_injection_company_name_is_blocked():
+    from agents.sales_fleet.revenue_policy import company_suppression
+    assert company_suppression("Example Company\r\nBcc: target@example.net") == "unsafe_company_header"
