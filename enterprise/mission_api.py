@@ -62,6 +62,10 @@ class CancelInput(StrictModel):
     reason: str = Field(min_length=8, max_length=240)
 
 
+class TenantControlInput(StrictModel):
+    reason: str = Field(min_length=8, max_length=240)
+
+
 def _configuration():
     """Resolve isolated tenant credentials; reject shared multi-tenant tokens.
 
@@ -209,3 +213,27 @@ def claim_next_step(tenant: str, body: ClaimInput, request: Request):
 def cancel_step(tenant: str, step_id: str, body: CancelInput, request: Request):
     return _dispatch(request, tenant, lambda c: c.cancel(
         tenant=tenant, step_id=step_id, reason=body.reason))
+
+
+@router.get("/tenants/{tenant}/runtime")
+def tenant_runtime(tenant: str, request: Request):
+    """Private operator-only operational state, without credentials or buyer data."""
+    return _dispatch(request, tenant, lambda c: c.tenant_status(tenant=tenant))
+
+
+@router.get("/tenants/{tenant}/runtime/audit")
+def tenant_runtime_audit(tenant: str, request: Request):
+    return _dispatch(request, tenant, lambda c: c.tenant_timeline(tenant=tenant))
+
+
+@router.post("/tenants/{tenant}/runtime/suspend")
+def tenant_suspend(tenant: str, request: Request, body: TenantControlInput):
+    return _dispatch(request,tenant,lambda c: c.set_tenant_suspension(
+        tenant=tenant,suspended=True,reason=body.reason))
+
+
+@router.post("/tenants/{tenant}/runtime/resume")
+def tenant_resume(tenant: str, request: Request, body: TenantControlInput):
+    # Explicit operator-only resume; no API route can mint operator credentials.
+    return _dispatch(request,tenant,lambda c: c.set_tenant_suspension(
+        tenant=tenant,suspended=False,reason=body.reason))
