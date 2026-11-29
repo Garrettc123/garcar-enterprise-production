@@ -90,3 +90,17 @@ def test_default_dry_run_and_no_prospect_sending(monkeypatch):
     result = fleet.send_email(packet)
     assert not result.sent
     assert result.send_error == "dry_run"
+
+
+def test_revenue_pain_engine_does_not_regenerate_retired_offer():
+    from agents.revenue_pain_system.engine import build_offers, build_marketing_assets
+    offers = build_offers([])
+    assert {o.sku for o in offers} == {"497", "2500"}
+    assets = build_marketing_assets(offers)
+    assert len(assets) == 2
+    for asset in assets:
+        assert "$47" not in asset["email"]
+        assert "buy.stripe.com" not in asset["email"]
+        assert "buy.stripe.com" not in asset["sms"]
+        assert "buy.stripe.com" not in asset["linkedin"]
+        assert asset["url"].startswith("https://buy.stripe.com/")
