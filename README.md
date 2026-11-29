@@ -5,7 +5,7 @@
 **Price:** $2,500 one time, three business days  
 **Fallback:** $497 lead-export review, credited to the $2,500
 
-**LLA-47 wedge (trades):** $47 lead-loss map — link inactive as of 2026-11-04 (Stripe reports "no longer active"); recreate in Stripe before promoting. Live trades offer: $299 audit — https://buy.stripe.com/14A5kD3IF9Sqdrd05l43S2l
+**Active commercial offer policy (2026-11-29):** The only authorized new-customer entry offer is a **$497 buyer-owned lead-export Callback Priority Review**, with an optional **$2,500 total Callback Clock implementation** after written scope, compatibility review, and credit for an eligible paid review. The historical $47 diagnostic and $299 audit are retired for this acquisition flow. **Do not recreate, pitch or generate checkout links for those legacy offers.** No published link is evidence of a successful payment.
 
 Page: https://garrettc123.github.io/  
 One-pager to send after a call: https://garrettc123.github.io/overview.html  
