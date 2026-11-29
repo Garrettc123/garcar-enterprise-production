@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       sku:
-        description: "SKU key (497 | 2500)"
+        description: "Approved SKU key (497 | 2500)"
         required: false
         default: "497"
       limit:

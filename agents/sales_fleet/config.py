@@ -5,30 +5,22 @@ import os
 
 # Live commercial surface (reconcile with operator if prices change this hour)
 STOREFRONT = os.getenv("GARCAR_STOREFRONT", "https://garrettc123.github.io/")
-SKU_47 = os.getenv(
-    "GARCAR_SKU_47",
-    "https://buy.stripe.com/dRm8wPbb72pY2Mz8BR43S1D",
-)  # Contractor Lead Leak Audit
-SKU_497 = os.getenv(
-    "GARCAR_SKU_497",
-    "https://buy.stripe.com/8x2eVddjf0hQ86Tf0f43S2h",
-)  # Mark the leads that sat
-SKU_2500 = os.getenv(
-    "GARCAR_SKU_2500",
-    "https://buy.stripe.com/6oUaEX4MJ0hQevhf0f43S2i",
-)  # Lead backup — callback clock
+from .revenue_policy import OFFERS
 
-# Payments control plane (webhook fixed 2026-09-19)
+# Production links and prices are version-controlled and were read back as
+# active on the Garcar Stripe live account 2026-11-29. Do not silently use
+# environment overrides or retired checkout URLs.
+SKU_497 = OFFERS["497"].payment_url
+SKU_2500 = OFFERS["2500"].payment_url
+
 PAYMENTS_BASE = os.getenv(
     "GARCAR_PAYMENTS_URL",
     "https://garcar-payments.garrettc123.workers.dev",
 )
-
-DEFAULT_SKU = os.getenv("GARCAR_DEFAULT_SKU", "497")  # 47 | 497 | 2500
+DEFAULT_SKU = os.getenv("GARCAR_DEFAULT_SKU", "497")
 SKU_MAP = {
-    "47": {"url": SKU_47, "label": "Contractor Lead Leak Audit", "price": 47},
-    "497": {"url": SKU_497, "label": "Lead Export Review", "price": 497},
-    "2500": {"url": SKU_2500, "label": "Lead Backup Callback Clock", "price": 2500},
+    key: {"url": offer.payment_url, "label": offer.name, "price": offer.price_usd}
+    for key, offer in OFFERS.items()
 }
 
 # ICP: Texas trades (HVAC / roofing / plumbing / GC)
