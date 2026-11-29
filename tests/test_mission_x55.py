@@ -3,11 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
-import os
 from pathlib import Path
-import sqlite3
-from tempfile import TemporaryDirectory
-from unittest.mock import patch
 
 import pytest
 from fastapi import FastAPI

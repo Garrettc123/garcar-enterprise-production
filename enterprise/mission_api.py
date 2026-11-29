@@ -146,7 +146,8 @@ def control_ready():
         if MissionControl(os.environ["GARCAR_MISSION_DB_PATH"]).ready():
             return {"status":"ready","live_execution_enabled":False}
     except (OSError, sqlite3.Error, MissionError):
-        pass
+        # Do not disclose database paths or authorization details on readiness failure.
+        return JSONResponse(status_code=503, content={"status":"blocked"})
     return JSONResponse(status_code=503, content={"status":"blocked"})
 
 

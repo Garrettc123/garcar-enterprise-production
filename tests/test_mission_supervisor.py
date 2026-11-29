@@ -1,7 +1,6 @@
 """Local loop-style advisory agent tests; all records are non-customer fixtures."""
 import hashlib
 import json
-import os
 from pathlib import Path
 
 import pytest
