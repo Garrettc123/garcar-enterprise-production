@@ -6,7 +6,7 @@ import pytest
 
 from enterprise.mission_control import MissionControl, MissionDenied
 from enterprise.mission_ops import backup
-from enterprise.mission_pg_migrate import export_backup, _read_bundle, IMPORT_ACK, _hash_file
+from enterprise.mission_pg_migrate import export_backup, _read_bundle, _hash_file
 
 
 def fixture_source(root: Path):
