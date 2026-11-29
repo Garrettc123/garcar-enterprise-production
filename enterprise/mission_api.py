@@ -16,6 +16,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from .mission_control import MissionControl, MissionConflict, MissionDenied, MissionError, TENANT
+from .mission_oidc import InvalidIdentityConfiguration, load_oidc_config, verify_operator_access_token
 
 router = APIRouter(prefix="/v1/mission-control", tags=["mission-control"])
 
@@ -78,6 +79,14 @@ def _configuration():
     path = os.getenv("GARCAR_MISSION_DB_PATH", "")
     if not path or not Path(path).is_absolute():
         return None
+    auth_mode = os.getenv("GARCAR_MISSION_AUTH_MODE", "static")
+    if auth_mode not in {"static", "oidc"}:
+        return None
+    if auth_mode == "oidc":
+        try:
+            load_oidc_config(tenants)
+        except InvalidIdentityConfiguration:
+            return None
     raw = os.getenv("GARCAR_MISSION_TENANT_TOKENS_JSON", "")
     if raw:
         try:
@@ -90,13 +99,16 @@ def _configuration():
         all_tokens = []
         for tenant in tenants:
             entry = mapping.get(tenant)
-            if not isinstance(entry, dict) or set(entry) != {"operator", "worker"}:
+            expected_fields = {"worker"} if auth_mode == "oidc" else {"operator", "worker"}
+            if not isinstance(entry, dict) or set(entry) != expected_fields:
                 return None
-            op, wk = entry["operator"], entry["worker"]
-            if not isinstance(op, str) or not isinstance(wk, str) or len(op)<32 or len(wk)<32:
+            wk = entry["worker"]
+            op = entry.get("operator", "")
+            if (not isinstance(wk, str) or len(wk) < 32 or
+                (auth_mode == "static" and (not isinstance(op, str) or len(op)<32 or op == wk))):
                 return None
             credentials[tenant] = (op, wk)
-            all_tokens.extend((op,wk))
+            all_tokens.extend((wk,) if auth_mode == "oidc" else (op,wk))
         if len(set(all_tokens)) != len(all_tokens):
             return None
         return tenants, credentials
@@ -104,12 +116,13 @@ def _configuration():
         return None
     op = os.getenv("GARCAR_MISSION_OPERATOR_TOKEN", "")
     wk = os.getenv("GARCAR_MISSION_WORKER_TOKEN", "")
-    if len(op)<32 or len(wk)<32 or hmac.compare_digest(op,wk):
+    if len(wk)<32 or (auth_mode == "static" and (len(op)<32 or hmac.compare_digest(op,wk))):
         return None
-    return tenants, {next(iter(tenants)): (op,wk)}
+    return tenants, {next(iter(tenants)): (op if auth_mode == "static" else "",wk)}
 
 
-def _auth(request: Request, tenant: str, *, worker: bool = False):
+def _auth(request: Request, tenant: str, *, worker: bool = False,
+          required_scope: str = "mission-control:operator"):
     if not TENANT.fullmatch(tenant) or request.headers.get("x-garcar-tenant") != tenant:
         return JSONResponse(status_code=404, content={"error": "tenant_not_found"})
     configured = _configuration()
@@ -119,14 +132,28 @@ def _auth(request: Request, tenant: str, *, worker: bool = False):
     if tenant not in allowed:
         return JSONResponse(status_code=404, content={"error": "tenant_not_found"})
     operator_token, worker_token = credentials[tenant]
-    token = worker_token if worker else operator_token
-    if not hmac.compare_digest(request.headers.get("authorization", ""), "Bearer " + token):
+    authorization = request.headers.get("authorization", "")
+    if worker or os.getenv("GARCAR_MISSION_AUTH_MODE", "static") == "static":
+        token = worker_token if worker else operator_token
+        if not hmac.compare_digest(authorization, "Bearer " + token):
+            return JSONResponse(status_code=401, content={"error": "unauthorized"})
+        return None
+    # OIDC operator access never falls back to a reusable shared bearer token.
+    if not authorization.startswith("Bearer "):
+        return JSONResponse(status_code=401, content={"error": "unauthorized"})
+    try:
+        identity = load_oidc_config(allowed)
+    except InvalidIdentityConfiguration:
+        return JSONResponse(status_code=503, content={"error": "mission_control_not_configured"})
+    if not verify_operator_access_token(authorization[7:], tenant=tenant, config=identity,
+                                        required_scope=required_scope):
         return JSONResponse(status_code=401, content={"error": "unauthorized"})
     return None
 
 
-def _dispatch(request: Request, tenant: str, fn, *, worker: bool = False):
-    error = _auth(request, tenant, worker=worker)
+def _dispatch(request: Request, tenant: str, fn, *, worker: bool = False,
+              required_scope: str = "mission-control:operator"):
+    error = _auth(request, tenant, worker=worker, required_scope=required_scope)
     if error is not None:
         return error
     try:
@@ -148,7 +175,8 @@ def control_ready():
         return JSONResponse(status_code=503,content={"status":"blocked"})
     try:
         if MissionControl(os.environ["GARCAR_MISSION_DB_PATH"]).ready():
-            return {"status":"ready","live_execution_enabled":False}
+            return {"status":"ready","live_execution_enabled":False,
+                    "operator_identity_mode":os.getenv("GARCAR_MISSION_AUTH_MODE", "static")}
     except (OSError, sqlite3.Error, MissionError):
         # Do not disclose database paths or authorization details on readiness failure.
         return JSONResponse(status_code=503, content={"status":"blocked"})
@@ -229,11 +257,13 @@ def tenant_runtime_audit(tenant: str, request: Request):
 @router.post("/tenants/{tenant}/runtime/suspend")
 def tenant_suspend(tenant: str, request: Request, body: TenantControlInput):
     return _dispatch(request,tenant,lambda c: c.set_tenant_suspension(
-        tenant=tenant,suspended=True,reason=body.reason))
+        tenant=tenant,suspended=True,reason=body.reason),
+        required_scope="mission-control:tenant-admin")
 
 
 @router.post("/tenants/{tenant}/runtime/resume")
 def tenant_resume(tenant: str, request: Request, body: TenantControlInput):
     # Explicit operator-only resume; no API route can mint operator credentials.
     return _dispatch(request,tenant,lambda c: c.set_tenant_suspension(
-        tenant=tenant,suspended=False,reason=body.reason))
+        tenant=tenant,suspended=False,reason=body.reason),
+        required_scope="mission-control:tenant-admin")

@@ -249,3 +249,38 @@ checkpoints, encrypted and exercised offsite backups, synthetic-free SLO
 observability, alerting, tenant provisioning/deprovisioning controls, and
 operational runbooks. Design/implementation tests are not evidence of SOC 2
 certification, payment capture, customer fulfillment or uptime guarantees.
+
+
+## Enterprise identity v3: opt-in, offline-JWKS operator access tokens
+
+**Release scope:** This is an optional standards-based JWT **access-token verification** layer, not a hosted login portal, new IdP, automatic user provisioning or an independently tested SSO deployment. The existing internal worker bearer credentials remain tenant-specific and machine-managed. No endpoint permits external side effects. Default `GARCAR_MISSION_AUTH_MODE=static` preserves existing single-tenant or tenant-bound operator token configurations.
+
+To switch operator authentication to `oidc` **after provisioning a real compatible identity provider and secret manager**, explicitly set all of the following in private deployment configuration (never Git):
+
+- `GARCAR_MISSION_AUTH_MODE=oidc`
+- `GARCAR_MISSION_TENANTS=garcar,client-a` (or your actual permitted tenants)
+- `GARCAR_MISSION_DB_PATH=/private/garcar/mission-control.sqlite3`
+- `GARCAR_MISSION_OIDC_ISSUER` — an exact HTTPS issuer identifier, never inferred from the token
+- `GARCAR_MISSION_OIDC_AUDIENCE` — an exact dedicated Mission Control API audience
+- `GARCAR_MISSION_OIDC_JWKS_JSON` — explicitly trusted public RSA JWK set supplied by the operator, with nonduplicated `kid` values, `kty=RSA`, `alg=RS256`, `use=sig`; at least 2048-bit key strength
+- `GARCAR_MISSION_OIDC_OPERATORS_JSON` — mapping from each tenant ID to an explicitly authorized list of exact IdP subject IDs, for example `{"garcar":["idp-subject-A"],"client-a":["idp-subject-B"]}`
+- `GARCAR_MISSION_TENANT_TOKENS_JSON` — mapping from every tenant to a different 32+-character **worker** token, for example `{"garcar":{"worker":"<private secret>"},"client-a":{"worker":"<different private secret>"}}`; operator static tokens are not accepted in this mode
+
+For exactly one tenant, an independently configured `GARCAR_MISSION_WORKER_TOKEN` can stand in for the worker JSON mapping. Both the identity grant and worker token must be present for the API to become ready. `GET /v1/mission-control/readyz` fails with HTTP 503 if the issuer, key set, audience, subject grants or worker credentials are missing or malformed. It does not attempt IdP discovery or reach out to a JWKS URL.
+
+### Required signed access-token profile
+
+Tokens must be **JWT access tokens**, not ID tokens. The JWT header must include `typ=at+jwt`, `alg=RS256` and a `kid` matching an explicitly configured key. The signed claims must contain matching `iss`, exact single-value `aud`, `sub`, `iat`, `nbf`, `exp`, the exact `garcar_tenant` and OAuth-style space-separated `scope`. An operator must be on the tenant's independent subject allowlist and have `mission-control:operator` in scope; **tenant suspend/resume** additionally requires `mission-control:tenant-admin`. Token lifetime is limited to 900 seconds from `iat` to `exp`; signature, key strength, issuer, audience, expiration, not-before and scope are checked. Invalid or unsigned tokens are always rejected and never fall back to a static operator secret.
+
+This profile is intentionally strict; some identity providers require explicit configuration to emit access tokens with these custom tenant/scope claims and the RFC 9068 `at+jwt` header. Do not substitute an ID token or loosen validation to satisfy an incompatible provider. Configure a suitable access-token authorization server or retain static private internal mode until integration is demonstrated.
+
+### Identity operations and release proof
+
+1. Configure the IdP to issue RS256 access tokens for the dedicated audience with a short lifetime, tenant identity and permitted scopes; verify how it publishes or rotates signing keys.
+2. Load only operator-approved public JWKs from that issuer, into private deployment configuration. Do not fetch a signing URL from untrusted `kid`, `jku` or claims. Rotate by temporarily keeping both verified old/new JWKs and update issuer subject grants; remove revoked keys promptly.
+3. Grant subjects separately for each tenant; revoking a subject in the allowlist invalidates its authority on the next request (without waiting for token expiration). **A signed token alone is insufficient for permission.**
+4. Run isolated API tests for the actual issuer, signature rotation, expected scopes and tenant isolation against an approved test IdP. The repository's RSA tests use **locally generated fixture keys** and are not evidence of actual provider integration.
+5. Use a managed HTTPS reverse proxy, IP/rate controls, private worker networking and secret manager. Current API is single-node SQLite; identity validation does not make it suitable for distributed replicas or customer-facing use.
+6. Maintain an emergency path for operating a suspended tenant that does not accept broad, long-lived operator credentials in OIDC mode. Distinct audit attribution and automated external identity/event retention remain separate work.
+
+**No login UI, live IdP setup, money movement, outbound communication, PostgreSQL migration or production deployment occurs in this release.** The existing GAR-530 send/charge approval is independent and still mandatory.

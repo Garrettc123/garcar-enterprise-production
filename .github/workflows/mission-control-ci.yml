@@ -5,6 +5,7 @@ on:
       - 'enterprise/mission_*.py'
       - 'enterprise/MISSION_CONTROL.md'
       - 'enterprise/api.py'
+      - 'requirements.enterprise.txt'
       - 'tests/test_mission_*.py'
       - '.github/workflows/mission-control-ci.yml'
   push:
@@ -13,6 +14,7 @@ on:
       - 'enterprise/mission_*.py'
       - 'enterprise/MISSION_CONTROL.md'
       - 'enterprise/api.py'
+      - 'requirements.enterprise.txt'
       - 'tests/test_mission_*.py'
       - '.github/workflows/mission-control-ci.yml'
   workflow_dispatch:
