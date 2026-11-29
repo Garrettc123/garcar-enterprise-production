@@ -280,5 +280,5 @@ def test_bad_multi_tenant_credential_map_fails_closed(ctx,monkeypatch,broken):
 
 def test_no_customer_side_effect_routes(ctx,monkeypatch):
     client=api_client(ctx,monkeypatch)
-    paths={r.path for r in client.app.routes}
+    paths={r.path for r in client.app.routes if hasattr(r,"path")}
     assert not any(x in p for p in paths for x in ("/send", "/charge", "/trade", "/deploy"))
