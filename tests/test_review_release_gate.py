@@ -83,6 +83,25 @@ class ReviewReleaseGateTests(unittest.TestCase):
         with self.assertRaisesRegex(ReleaseGateError, "manifest"):
             verify_review(self.src, self.review, self.manifest)
 
+    def test_duplicate_manifest_keys_are_rejected(self):
+        data = self.manifest.read_text()
+        self.manifest.write_text(data.replace('"rules_version":', '"rules_version": "callback-review-v1", "rules_version":', 1))
+        with self.assertRaisesRegex(ReleaseGateError, "duplicate JSON key"):
+            verify_review(self.src, self.review, self.manifest)
+
+    def test_invalid_manifest_timestamp_type_fails_closed(self):
+        data = json.loads(self.manifest.read_text())
+        data["as_of_utc"] = None
+        self.manifest.write_text(json.dumps(data))
+        with self.assertRaises(ReleaseGateError):
+            verify_review(self.src, self.review, self.manifest)
+
+    def test_nonstandard_manifest_number_is_rejected(self):
+        data = self.manifest.read_text()
+        self.manifest.write_text(data.replace('"source_row_count": 1', '"source_row_count": NaN', 1))
+        with self.assertRaisesRegex(ReleaseGateError, "nonstandard"):
+            verify_review(self.src, self.review, self.manifest)
+
     def test_unverified_activity_is_held_not_called_ready(self):
         self.review.unlink()
         self.manifest.unlink()
