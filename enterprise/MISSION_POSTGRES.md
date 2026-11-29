@@ -209,3 +209,62 @@ Do not deploy the image publicly without a separate security and availability
 assessment. Production Docker builds without the flag still omit the optional
 PostgreSQL pool driver, so accidentally enabling the runtime backend alone
 fails closed rather than opening an unverified connection.
+
+
+## Signed PostgreSQL audit checkpoints (operator-initiated, no external publishing)
+
+This staging upgrade adds `enterprise.mission_pg_anchor` and its CLI. It takes a
+**consistent tenant-wide database snapshot** under the same serialized tenant
+row lock used by the worker and suspension operations. It verifies every
+per-tenant and per-mission event-chain hash, the tenant runtime tip, and all
+mission counts before producing a signature. It never modifies mission state.
+
+The envelope contains only tenant/mission identifiers, SHA-256 chain tips,
+counts, state and timestamp—not customer records, objectives or credentials.
+HMAC-SHA256 uses a domain-separated message and an operator-provisioned
+32-byte-or-longer secret (never committed). A recorded `kid` permits key
+rotation and verification of older captures, provided older keys are retained
+securely. This is **staging only**; enterprise deployments should use an
+independent KMS/HSM-backed signer, explicit retention and a trusted time source.
+
+Before running the CLI, configure the existing opt-in PostgreSQL staging
+connection described above and provision key material through the organization's
+secret manager. Do not paste real secrets into shell arguments, Git, CI or chat.
+
+```
+GARCAR_MISSION_ANCHOR_KEY_ID='operator-key-2026-11'
+GARCAR_MISSION_ANCHOR_HMAC_KEY='<securely-provisioned-secret-min-32-bytes>'
+
+python -m enterprise.mission_pg_anchor_cli capture \
+  --tenant garcar --output /private/checkpoints/garcar-20261129.json
+
+python -m enterprise.mission_pg_anchor_cli verify \
+  --file /private/checkpoints/garcar-20261129.json
+
+python -m enterprise.mission_pg_anchor_cli verify \
+  --file /private/checkpoints/garcar-20261129.json --against-db
+```
+
+Checkpoint files are created owner-only (`0600`), never overwritten, and
+blocked inside Git checkouts. The command prints only a file SHA-256 and
+an outcome, never the HMAC key, connection URL or customer content. The
+DB verification accepts legitimate **new append-only events** as long as
+all signed historical chain tips still match. Any historical chain rewrite,
+missing event, missing mission, or invalid signature rejects verification.
+
+**Crucial limitation:** writing a signed checkpoint on the same machine is
+not independent anchoring. The operator must store the signed artifact and
+its independently verified file hash in access-controlled, off-host,
+versioned/immutable storage (e.g. object-lock with documented retention)
+and rehearse retrieval and historical verification. The CLI does not perform
+that upload or provide independent timestamp evidence. An attacker with both
+the signing key and DB privileges could rewrite all local history.
+
+Full tenant captures are intentionally bounded to **2,000 missions / 100,000
+events**; larger tenants require a separately reviewed streaming and paginated
+anchor format, not a partial signature. CI exercises real PostgreSQL 16 and 18
+for append-only continuity, historical tampering, and cross-tenant signatures.
+
+Passing these checks **does not certify production backups, PITR, SOC 2,
+customer payment, or external auditor independence**. Existing GAR-530 and
+emergency-stop rules remain in effect; no new remote action is registered.
