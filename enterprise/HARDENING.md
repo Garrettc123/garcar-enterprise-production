@@ -63,3 +63,51 @@ docker build -f Dockerfile.enterprise --build-arg ENABLE_MISSION_POSTGRES=true \
 ## Explicit non-claims
 
 No SOC 2 audit or certification, no verified customer-facing production availability, no independent offsite anchor upload, no proven payment/webhook fulfillment, no live provider IdP migration, and no production database cutover are asserted by this change.
+
+## Bounded autonomy mode (internal advisory only)
+
+The source includes an **opt-in, finite, audit-checked autonomous worker**. It
+executes only already approved Mission Control steps with one of the existing
+four internal advisory capabilities. It creates no tasks or approvals and cannot
+send email/SMS, charge money, trade, edit CRM, provision cloud services or deploy.
+
+An operator must separately provision a private persistent database (SQLite on
+one node or an isolated PostgreSQL staging database), verified tenant identity,
+private evidence source files keyed by their SHA-256, and an explicitly resumed
+tenant. None are created or authorized by this mode. A public API or unreviewed
+Railway environment is not a valid safe launch target.
+
+From a protected host with the appropriate private directories already
+provisioned (default SQLite shown):
+
+```bash
+GARCAR_MISSION_AUTONOMY_MODE=bounded_advisory \
+python -m enterprise.mission_autonomy \
+  --db /private/garcar/mission-control.sqlite3 \
+  --tenant garcar --worker-id internal-autonomy-001 \
+  --input-dir /private/garcar/approved-inputs \
+  --output-dir /private/garcar/outputs \
+  --max-cycles 12 --interval-seconds 300 --limit 10 \
+  --ack APPROVED_INTERNAL_ADVISORY_ONLY
+```
+
+The runner is intentionally **not** an infinite daemon: at most 12 sweeps, 20
+steps per sweep, with a minimum 60-second interval. All external actions remain
+zero. The output contains counts and generic stop reasons, never buyer PII,
+lease credentials, authorization records or DSNs. On database failure, audit
+integrity mismatch, a tenant emergency stop, an invalid input, or a failed
+sweep it stops for operator review. A shared persistent audit-chain and tenant
+kill switch remain authoritative. The worker only reads private, digest-matched
+source JSON and writes new owner-only output; no unapproved inputs are sourced.
+
+For PostgreSQL, omit `--db` and provide the already-approved isolated staging
+configuration described in `enterprise/MISSION_POSTGRES.md`. Switching a service
+to this worker mode does not configure database roles, SSO, TLS, backup/restore,
+network limits, secrets, domain routes or a production rollback. Do not enable
+an unattended Railway cron until the staging service and its persistent storage
+have independently passed those deployment gates and the operator has approved
+both recurring execution and its resource costs.
+
+Regression tests: `tests/test_mission_autonomy.py`, plus the existing supervisor,
+worker, state-machine, and PostgreSQL16/18 CI jobs. The supervisor CLI import
+is covered by a dedicated regression test.
