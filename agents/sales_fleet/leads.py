@@ -48,12 +48,12 @@ def load_env_leads() -> List[Lead]:
             continue
         out.append(
             Lead(
-                company=str(row.get("company") or "Unknown"),
+                company=str(row.get("company") or ""),
                 contact_name=str(row.get("contact_name") or row.get("name") or "there"),
                 email=row.get("email"),
-                title=str(row.get("title") or "Owner"),
-                vertical=str(row.get("vertical") or "HVAC"),
-                city=str(row.get("city") or "DFW"),
+                title=str(row.get("title") or ""),
+                vertical=str(row.get("vertical") or ""),
+                city=str(row.get("city") or ""),
                 source="env",
             )
         )
@@ -96,15 +96,15 @@ def fetch_apollo_leads(limit: int = 20) -> List[Lead]:
             email = None
         out.append(
             Lead(
-                company=str(org.get("name") or "Unknown Co"),
+                company=str(org.get("name") or ""),
                 contact_name=str(
                     (p.get("first_name") or "") + " " + (p.get("last_name") or "")
                 ).strip()
                 or "there",
                 email=email,
-                title=str(p.get("title") or "Owner"),
+                title=str(p.get("title") or ""),
                 vertical=_guess_vertical(org.get("name") or "", p.get("headline") or ""),
-                city=str((p.get("city") or org.get("city") or "Texas")),
+                city=str((p.get("city") or org.get("city") or "")),
                 source="apollo",
             )
         )
@@ -116,7 +116,7 @@ def _guess_vertical(name: str, headline: str) -> str:
     for v in config.ICP_VERTICALS:
         if v.lower() in blob:
             return v
-    return "HVAC"
+    return ""
 
 
 def source_leads(limit: int | None = None) -> List[Lead]:

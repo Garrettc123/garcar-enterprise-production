@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       sku:
-        description: "SKU key (497 | 2500)"
+        description: "Approved SKU key (497 | 2500)"
         required: false
         default: "497"
       limit:
@@ -73,6 +73,11 @@ jobs:
           EMAIL_FROM: ${{ secrets.EMAIL_FROM }}
           APOLLO_API_KEY: ${{ secrets.APOLLO_API_KEY }}
           FLEET_LEAD_JSON: ${{ secrets.FLEET_LEAD_JSON }}
+          FLEET_VERIFIED_EMAILS: ${{ secrets.FLEET_VERIFIED_EMAILS }}
+          FLEET_SCOPE_APPROVED_EMAILS: ${{ secrets.FLEET_SCOPE_APPROVED_EMAILS }}
+          FLEET_SUPPRESSED_EMAILS: ${{ secrets.FLEET_SUPPRESSED_EMAILS }}
+          FLEET_SUPPRESSED_DOMAINS: ${{ secrets.FLEET_SUPPRESSED_DOMAINS }}
+          FLEET_SUPPRESSED_COMPANIES: ${{ secrets.FLEET_SUPPRESSED_COMPANIES }}
           GARCAR_PAYMENTS_URL: https://garcar-payments.garrettc123.workers.dev
           PYTHONPATH: .
           FLEET_APPROVAL_ID: ${{ github.event.inputs.approval_id }}
