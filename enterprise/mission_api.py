@@ -102,9 +102,10 @@ def control_ready():
     try:
         if MissionControl(path).ready():
             return {"status":"ready","live_execution_enabled":False}
-    except (OSError,sqlite3.Error,MissionError):
-        pass
-    return JSONResponse(status_code=503,content={"status":"blocked"})
+    except (OSError, sqlite3.Error, MissionError):
+        # Fail closed, without exposing private path/connection details.
+        return JSONResponse(status_code=503, content={"status": "blocked"})
+    return JSONResponse(status_code=503, content={"status": "blocked"})
 
 
 @router.post("/tenants/{tenant}/missions",status_code=201)

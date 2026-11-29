@@ -8,6 +8,7 @@ from pathlib import Path
 import sqlite3
 import stat
 import unittest
+from unittest.mock import patch
 from tempfile import TemporaryDirectory
 
 from enterprise.mission_control import MissionControl,MissionConflict,MissionDenied,MissionError
@@ -133,9 +134,20 @@ class MissionTests(unittest.TestCase):
         self.assertFalse(self.control.timeline(tenant="garcar",mission_id=self.mid)["verified"])
 
     def test_permissions_broken_fail_closed(self):
-        os.chmod(self.path,0o644)
-        self.assertFalse(self.control.ready())
-        with self.assertRaises(MissionDenied):self.control.snapshot(tenant="garcar",mission_id=self.mid)
+        # Simulate unsafe permissions without making an actual file public.
+        original_stat = Path.stat
+        real = original_stat(self.path)
+        unsafe = os.stat_result((real.st_mode | stat.S_IROTH, *real[1:]))
+
+        def simulated_stat(path, *args, **kwargs):
+            if path == self.path:
+                return unsafe
+            return original_stat(path, *args, **kwargs)
+
+        with patch.object(Path, "stat", simulated_stat):
+            self.assertFalse(self.control.ready())
+            with self.assertRaises(MissionDenied):
+                self.control.snapshot(tenant="garcar", mission_id=self.mid)
 
     def test_invalid_clocks_digests_and_keys(self):
         with self.assertRaises(MissionError):self.control.create_mission(tenant="garcar",idempotency_key="bad",objective="Some valid objective",evidence_sha256=D1)
