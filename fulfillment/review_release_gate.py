@@ -81,18 +81,37 @@ def _csv_rows(raw: bytes, *, output: bool) -> tuple[list[str], list[dict[str, st
         raise ReleaseGateError("CSV decoding or structure invalid") from exc
 
 
+def _strict_json(raw: bytes) -> dict:
+    """Reject ambiguous duplicate keys and non-standard JSON constants."""
+    def pairs_unique(pairs):
+        value = {}
+        for key, item in pairs:
+            if key in value:
+                raise ReleaseGateError("duplicate JSON key")
+            value[key] = item
+        return value
+
+    def reject_constant(value):
+        raise ReleaseGateError("nonstandard JSON numeric constant")
+
+    try:
+        return json.loads(raw, object_pairs_hook=pairs_unique,
+                          parse_constant=reject_constant)
+    except (UnicodeError, ValueError) as exc:
+        raise ReleaseGateError("invalid JSON document") from exc
+
+
 def verify_review(source_csv: Path, review_csv: Path, manifest_json: Path) -> dict:
     """Recompute every row; validate original manifest and every output byte."""
     raw_input = _private_read(Path(source_csv), MAX_INPUT_BYTES)
     raw_output = _private_read(Path(review_csv), OUTPUT_LIMIT)
     raw_manifest = _private_read(Path(manifest_json), MANIFEST_LIMIT)
-    try:
-        manifest = json.loads(raw_manifest)
-    except (UnicodeError, ValueError) as exc:
-        raise ReleaseGateError("review manifest is invalid JSON") from exc
+    manifest = _strict_json(raw_manifest)
     if not isinstance(manifest, dict) or manifest.get("rules_version") != RULES_VERSION:
         raise ReleaseGateError("review rules version mismatch")
-    as_of = parse_aware(manifest.get("as_of_utc", ""), "as_of_utc")
+    if not isinstance(manifest.get("as_of_utc"), str):
+        raise ReleaseGateError("review timestamp missing or invalid")
+    as_of = parse_aware(manifest["as_of_utc"], "as_of_utc")
     if as_of is None or as_of.astimezone(timezone.utc).isoformat() != manifest["as_of_utc"]:
         raise ReleaseGateError("review timestamp must be canonical UTC")
     source_columns, source_rows = _csv_rows(raw_input, output=False)
@@ -191,10 +210,7 @@ def create_attestation(report: dict, filename: Path) -> dict:
 
 def verify_attestation(report: dict, filename: Path) -> bool:
     receipt_bytes = _private_read(Path(filename), ATTESTATION_LIMIT)
-    try:
-        receipt = json.loads(receipt_bytes)
-    except (ValueError, UnicodeError) as exc:
-        raise ReleaseGateError("attestation file invalid") from exc
+    receipt = _strict_json(receipt_bytes)
     if not isinstance(receipt, dict) or set(receipt) != {"evidence", "algorithm", "signature"}:
         raise ReleaseGateError("attestation document invalid")
     proof = receipt["evidence"]
@@ -202,7 +218,8 @@ def verify_attestation(report: dict, filename: Path) -> bool:
             or receipt["algorithm"] != "HMAC-SHA256" or not isinstance(receipt["signature"], str)):
         raise ReleaseGateError("attestation format invalid")
     expected = hmac.new(_secret(), _canonical(proof), hashlib.sha256).hexdigest()
-    if not hmac.compare_digest(receipt["signature"], expected):
+    if (len(receipt["signature"]) != 64 or any(c not in "0123456789abcdef" for c in receipt["signature"])
+            or not hmac.compare_digest(receipt["signature"], expected)):
         raise ReleaseGateError("attestation signature invalid")
     for name in ("integrity_verified", "review_rules", "input_sha256",
                  "output_sha256", "manifest_sha256", "row_count",
@@ -215,7 +232,7 @@ def verify_attestation(report: dict, filename: Path) -> bool:
                       "status_counts", "release_state", "payment_verified",
                       "buyer_authorization_verified", "delivery_performed", "production_certified"}:
         raise ReleaseGateError("unexpected attestation fields")
-    if parse_aware(proof["created_at"], "created_at") is None:
+    if not isinstance(proof.get("created_at"), str) or parse_aware(proof["created_at"], "created_at") is None:
         raise ReleaseGateError("missing attestation creation time")
     return True
 
@@ -238,7 +255,7 @@ def main(argv: list[str] | None = None) -> int:
             report["integrity_receipt_verified"] = verify_attestation(report, args.check_attestation)
         print(json.dumps(report, sort_keys=True))
         return 0
-    except (ReleaseGateError, ValueError, TypeError, OSError) as exc:
+    except (ReleaseGateError, ValueError, TypeError, AttributeError, OSError) as exc:
         # Do not print filesystem paths, customer fields or file contents.
         msg = str(exc) if isinstance(exc, ReleaseGateError) else "review release check rejected invalid data"
         print(json.dumps({"integrity_verified": False, "delivery_performed": False,
