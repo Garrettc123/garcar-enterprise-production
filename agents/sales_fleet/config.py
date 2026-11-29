@@ -52,11 +52,3 @@ RESEND_API_KEY = os.getenv("RESEND_API_KEY", "")
 APPROVAL_ID = os.getenv("FLEET_APPROVAL_ID", "")
 EMAIL_FROM = os.getenv("EMAIL_FROM", "Garrett at Garcar <gwc2780@gmail.com>")
 LEDGER_PATH = os.getenv("FLEET_LEDGER_PATH", "agents/sales_fleet/fleet_ledger.json")
-
-# Outreach voice (from operator skill — Texas trades, not VC)
-OUTREACH_TEMPLATE = """Hey {first_name} — I'm Garrett in Grandview. I write the 48-hour map of where Texas {vertical} shops lose jobs after the lead hits. First response gap is usually the money. ${price}, delivered to your email. If the map is wrong you say so.
-
-{sku_url}
-
-— Garrett
-"""
