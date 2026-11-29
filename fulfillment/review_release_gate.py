@@ -97,6 +97,8 @@ def _strict_json(raw: bytes) -> dict:
     try:
         return json.loads(raw, object_pairs_hook=pairs_unique,
                           parse_constant=reject_constant)
+    except ReleaseGateError:
+        raise
     except (UnicodeError, ValueError) as exc:
         raise ReleaseGateError("invalid JSON document") from exc
 
