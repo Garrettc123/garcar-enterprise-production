@@ -55,3 +55,7 @@ async def accept_handoff(request: Request):
         "payment_reference": message["payment_reference"],
         "revenue_verification": "upstream_stripe_reconciliation_required",
     })
+
+# Isolated, separately authenticated advisory mission-control interface.
+from .mission_api import router as mission_router
+app.include_router(mission_router)
