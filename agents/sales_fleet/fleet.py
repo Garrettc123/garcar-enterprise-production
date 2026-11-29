@@ -83,7 +83,7 @@ def score_lead(lead: Lead) -> float:
 
 def build_outreach(lead: Lead, sku_key: str | None = None) -> OutreachPacket:
     sku_key = sku_key if sku_key is not None else config.DEFAULT_SKU
-    offer = require_offer(sku_key)
+    require_offer(sku_key)
     sku = config.SKU_MAP[sku_key]
     first = (lead.contact_name or "there").split()[0]
     # A first contact invites buyer discovery, not immediate checkout.

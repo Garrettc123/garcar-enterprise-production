@@ -172,8 +172,9 @@ def main() -> None:
     args = parser.parse_args()
     try:
         result = prepare_file(args.input, args.output)
-    except (MissionInputError, OSError) as exc:
+    except (MissionInputError, ValueError, OSError) as exc:
         parser.error(str(exc))
+        return  # parser.error exits; this also makes initialization explicit.
     print(json.dumps({"status": "private_review_only", **result}))
 
 
