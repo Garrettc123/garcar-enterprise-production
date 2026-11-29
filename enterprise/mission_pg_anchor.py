@@ -60,9 +60,11 @@ def capture(control, *, tenant: str, at: datetime | None = None) -> dict:
         runtime = control._lock_tenant(db, tenant)
         tenant_events = db.execute(
             """SELECT seq,kind,recorded_at,payload,prev_hash,event_hash
-                 FROM mission_pg_tenant_events WHERE tenant=%s ORDER BY seq""",
-            (tenant,)
+                 FROM mission_pg_tenant_events WHERE tenant=%s ORDER BY seq LIMIT %s""",
+            (tenant, MAX_EVENTS + 1)
         ).fetchall()
+        if len(tenant_events) > MAX_EVENTS:
+            raise MissionDenied("audit_capture_exceeds_bounded_event_limit")
         count, tip = _verify_chain(control, tenant, None, tenant_events)
         if (count != runtime["event_count"] or
                 not hmac.compare_digest(tip, runtime["last_hash"])):
@@ -70,7 +72,8 @@ def capture(control, *, tenant: str, at: datetime | None = None) -> dict:
         if count > MAX_EVENTS:
             raise MissionDenied("audit_capture_exceeds_bounded_event_limit")
         missions = db.execute(
-            "SELECT id FROM mission_pg_missions WHERE tenant=%s ORDER BY id", (tenant,)
+            "SELECT id FROM mission_pg_missions WHERE tenant=%s ORDER BY id LIMIT %s",
+            (tenant, MAX_MISSIONS + 1)
         ).fetchall()
         if len(missions) > MAX_MISSIONS:
             raise MissionDenied("audit_capture_exceeds_bounded_mission_limit")
@@ -79,9 +82,11 @@ def capture(control, *, tenant: str, at: datetime | None = None) -> dict:
             mid = mission["id"]
             rows = db.execute(
                 """SELECT seq,kind,recorded_at,payload,prev_hash,event_hash
-                   FROM mission_pg_events WHERE tenant=%s AND mission_id=%s ORDER BY seq""",
-                (tenant, mid)
+                   FROM mission_pg_events WHERE tenant=%s AND mission_id=%s ORDER BY seq LIMIT %s""",
+                (tenant, mid, MAX_EVENTS - count + 1)
             ).fetchall()
+            if len(rows) > MAX_EVENTS - count:
+                raise MissionDenied("audit_capture_exceeds_bounded_event_limit")
             n, last = _verify_chain(control, tenant, mid, rows)
             if n < 1:
                 raise MissionDenied("mission_audit_history_missing")
