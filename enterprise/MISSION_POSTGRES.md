@@ -122,3 +122,70 @@ require validated TLS with a configured CA root and `sslmode=verify-full`.
 
 A clean CI run establishes contract correctness in ephemeral staging only. It
 is not SOC 2 certification, a production rollout or a revenue event.
+
+## Explicit SQLite backup to empty PostgreSQL import (new)
+
+**Migration is never triggered by setting `GARCAR_MISSION_BACKEND`.** The
+stand-alone tool `enterprise.mission_pg_migrate_cli` requires the owner to
+provide two independent SHA-256 digests and a full import acknowledgment.
+This is a controlled operation for a **new, isolated staging PostgreSQL
+schema**. Do not use it to overwrite a running production database.
+
+1. Operator stops each source SQLite tenant using the authenticated
+   `runtime/suspend` endpoint or the owner-only operations command.
+   Check `tenant_status` for all affected tenants and confirm that no
+   RUNNING step remains. Coordinate a maintenance freeze to prevent writers.
+2. Create a **new private** consistent SQLite backup with the established
+   `enterprise.mission_ops_cli backup` command. Retain its SHA-256 independently
+   from the data file and review the integrity evidence.
+3. Export the verified, frozen backup to a new private JSON bundle:
+
+```
+python -m enterprise.mission_pg_migrate_cli export \
+  --backup /private/backup.sqlite3 \
+  --backup-sha256 THE_INDEPENDENT_SHA256_FROM_BACKUP \
+  --output /private/mission-migration.json
+```
+
+The export rejects any source tenant not suspended, RUNNING steps, mismatched
+backup SHA, changed source backup, invalid SQLite integrity, or broken
+mission/tenant event chains. It writes private (0600) data **outside Git**.
+The returned export SHA-256 must be retained independently. The bundle
+**contains business information**; never upload it to CI, public tickets or
+analytics services.
+
+4. Separately bootstrap an **empty, restricted** isolated PostgreSQL schema
+   with `mission_pg_admin bootstrap`. It must have zero tenant, mission,
+   step and event rows. Set the explicit staging selection and verified TLS
+   connection described above, then import:
+
+```
+python -m enterprise.mission_pg_migrate_cli import \
+  --bundle /private/mission-migration.json \
+  --bundle-sha256 THE_INDEPENDENT_EXPORT_SHA256 \
+  --ack I_APPROVE_EMPTY_ISOLATED_POSTGRES_IMPORT
+```
+
+Import takes an exclusive table lock and refuses populated databases. Its
+writes are one transaction; any validation error rolls back the entire
+import. It verifies the imported tenant and mission SHA-256 event chains,
+adds migration audit events, clears every previous lease token, and **forces
+all tenants suspended**. Previously READY steps become WAITING_APPROVAL,
+with an explicit revocation event: the new operator must reapprove them.
+No customer action, worker, or data-processing job can resume merely because
+the import succeeded.
+
+5. Independently compare `counts`, `source_rows_sha256`, tenant timelines and
+   mission timelines against the retained source evidence. Verify application
+   connections in a restricted staging environment. After a written operator
+   acceptance and identity review, issue fresh scoped step approvals and
+   independently resume each tenant. Do **not** change production routing,
+   credentials or aliases as part of import.
+
+Rollback is **not** an automated reverse migration. Keep the original SQLite
+state frozen, preserve the verified backup, and stop all staging tenants if
+there is any discrepancy. A real production cutover needs a tested write
+freeze, final delta validation, point-in-time recovery, and a separately
+approved rollback/reconciliation procedure. The migration's correctness tests
+run against a real, **independent** ephemeral PostgreSQL 16 CI service in a
+separate job so the empty-target requirement is genuinely exercised.
