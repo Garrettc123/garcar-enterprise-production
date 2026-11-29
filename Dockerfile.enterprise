@@ -14,6 +14,7 @@ RUN python -m venv /opt/runtime \
        fi
 RUN python -m venv /opt/testenv \
     && /opt/testenv/bin/python -m pip install --no-cache-dir -r requirements.enterprise.txt -r requirements.enterprise.test.txt
+COPY Dockerfile.enterprise ./Dockerfile.enterprise
 COPY enterprise ./enterprise
 # Read-only advisory worker dependencies. Keeping them explicit avoids
 # shipping the rest of the agent orchestration and provider SDK catalog.
