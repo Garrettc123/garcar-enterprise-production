@@ -4,14 +4,26 @@ on:
   pull_request:
     paths:
       - 'enterprise/mission_pg.py'
+      - 'enterprise/mission_backend.py'
+      - 'enterprise/mission_api.py'
+      - 'enterprise/mission_worker.py'
+      - 'enterprise/mission_supervisor.py'
+      - 'enterprise/mission_pg_admin.py'
       - 'tests/test_mission_pg_*.py'
+      - 'tests/test_mission_backend.py'
       - '.github/workflows/mission-postgres-ci.yml'
       - 'requirements.mission-postgres.txt'
   push:
     branches: [ main ]
     paths:
       - 'enterprise/mission_pg.py'
+      - 'enterprise/mission_backend.py'
+      - 'enterprise/mission_api.py'
+      - 'enterprise/mission_worker.py'
+      - 'enterprise/mission_supervisor.py'
+      - 'enterprise/mission_pg_admin.py'
       - 'tests/test_mission_pg_*.py'
+      - 'tests/test_mission_backend.py'
       - '.github/workflows/mission-postgres-ci.yml'
       - 'requirements.mission-postgres.txt'
   workflow_dispatch:
@@ -47,7 +59,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install pinned dependencies for ephemeral integration
-        run: python -m pip install -r requirements.enterprise.txt -r requirements.mission-postgres.txt pytest==9.0.2
+        run: python -m pip install -r requirements.enterprise.txt -r requirements.enterprise.test.txt -r requirements.mission-postgres.txt pytest==9.0.2
       - name: Verify test target is ephemeral and authorized
         run: |
           python - <<'PY'
@@ -57,6 +69,6 @@ jobs:
           assert u.hostname=='127.0.0.1' and u.path=='/garcar_mission_pg_test'
           PY
       - name: Compile adapter and contract tests
-        run: python -m compileall -q enterprise/mission_pg.py tests/test_mission_pg_*.py
+        run: python -m compileall -q enterprise/mission_*.py tests/test_mission_pg_*.py tests/test_mission_backend.py
       - name: Execute offline contracts and REAL PostgreSQL integration
-        run: python -m pytest -q -ra tests/test_mission_pg_contract.py tests/test_mission_pg_integration.py
+        run: python -m pytest -q -ra tests/test_mission_pg_contract.py tests/test_mission_pg_integration.py tests/test_mission_pg_http_integration.py tests/test_mission_backend.py

@@ -15,7 +15,8 @@ from fastapi import APIRouter, Request, Query
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
-from .mission_control import MissionControl, MissionConflict, MissionDenied, MissionError, TENANT
+from .mission_control import MissionConflict, MissionDenied, MissionError, TENANT
+from .mission_backend import api_control, backend_configured, backend_name
 from .mission_oidc import InvalidIdentityConfiguration, load_oidc_config, verify_operator_access_token
 
 router = APIRouter(prefix="/v1/mission-control", tags=["mission-control"])
@@ -76,8 +77,7 @@ def _configuration():
     tenants = {v.strip() for v in os.getenv("GARCAR_MISSION_TENANTS", "").split(",") if v.strip()}
     if not tenants or any(not TENANT.fullmatch(t) for t in tenants):
         return None
-    path = os.getenv("GARCAR_MISSION_DB_PATH", "")
-    if not path or not Path(path).is_absolute():
+    if not backend_configured():
         return None
     auth_mode = os.getenv("GARCAR_MISSION_AUTH_MODE", "static")
     if auth_mode not in {"static", "oidc"}:
@@ -157,7 +157,7 @@ def _dispatch(request: Request, tenant: str, fn, *, worker: bool = False,
     if error is not None:
         return error
     try:
-        control = MissionControl(os.environ["GARCAR_MISSION_DB_PATH"])
+        control = api_control()
         return fn(control)
     except MissionConflict:
         return JSONResponse(status_code=409, content={"error": "state_or_idempotency_conflict"})
@@ -165,7 +165,9 @@ def _dispatch(request: Request, tenant: str, fn, *, worker: bool = False,
         return JSONResponse(status_code=403, content={"error": "action_not_authorized_or_unknown"})
     except MissionError:
         return JSONResponse(status_code=422, content={"error": "invalid_mission_input"})
-    except (OSError,sqlite3.Error):
+    except Exception:
+        # Database and driver errors can embed credentials; never return the
+        # underlying exception or connection string to remote callers.
         return JSONResponse(status_code=503, content={"error": "mission_database_unavailable"})
 
 
@@ -174,10 +176,11 @@ def control_ready():
     if _configuration() is None:
         return JSONResponse(status_code=503,content={"status":"blocked"})
     try:
-        if MissionControl(os.environ["GARCAR_MISSION_DB_PATH"]).ready():
+        if api_control().ready():
             return {"status":"ready","live_execution_enabled":False,
-                    "operator_identity_mode":os.getenv("GARCAR_MISSION_AUTH_MODE", "static")}
-    except (OSError, sqlite3.Error, MissionError):
+                    "operator_identity_mode":os.getenv("GARCAR_MISSION_AUTH_MODE", "static"),
+                    "storage_backend":backend_name()}
+    except Exception:
         # Do not disclose database paths or authorization details on readiness failure.
         return JSONResponse(status_code=503, content={"status":"blocked"})
     return JSONResponse(status_code=503, content={"status":"blocked"})

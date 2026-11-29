@@ -31,3 +31,94 @@ The `.github/workflows/mission-postgres-ci.yml` job starts an ephemeral PostgreS
 4. Demonstrate PITR and backup restoration, RPO/RTO, external audit anchors, load tests and rollback, then separately authorize a deploy.
 
 All `SUCCEEDED` statuses remain internal-worker result claims, not proof of a customer transaction or business outcome. No money or outbound capabilities are registered by this adapter.
+
+## HTTP API and bounded worker integration (new staged release)
+
+The existing `/v1/mission-control` FastAPI router can use the PostgreSQL adapter
+**without changing API contracts**. SQLite remains the default, with no implicit
+migration, startup provisioning, or automatic tenant activation. PostgreSQL must
+be explicitly opted into for an **isolated staging deployment**:
+
+```
+GARCAR_MISSION_BACKEND=postgres
+GARCAR_MISSION_POSTGRES_ACK=I_UNDERSTAND_STAGING_ONLY_NO_MIGRATION
+GARCAR_MISSION_PG_DSN='postgresql://.../STAGING_DB?sslmode=verify-full&sslrootcert=/private/ca.crt'
+GARCAR_MISSION_TENANTS='garcar'
+GARCAR_MISSION_AUTH_MODE=oidc
+# GARCAR_MISSION_OIDC_*: issuer, exact audience, trusted JWKS, operator allowlist
+# GARCAR_MISSION_TENANT_TOKENS_JSON: per-tenant worker credentials
+```
+
+**All credentials must be injected through a secret manager.** Avoid shell history,
+GitHub Actions public artifacts and logs. For local trusted staging with strictly
+internal access, the previous static operator mode remains supported but is **not**
+an approved public customer setup. `GARCAR_MISSION_POSTGRES_ACK` only authorizes
+*configuration of the adapter*, not source database migration, public exposure,
+new spend, or real-world external execution.
+
+Provision the **empty** and restricted PostgreSQL database with an operator-owned
+account, from a network-isolated shell. Commands never print connection URLs or
+secret-bearing exceptions:
+
+```
+python -m enterprise.mission_pg_admin bootstrap
+python -m enterprise.mission_pg_admin provision --tenant garcar --reason 'Approved isolated staging tenant'
+python -m enterprise.mission_pg_admin status --tenant garcar
+```
+
+The tenant starts **suspended**. After source validation, access reviews and explicit
+operator authorization, the operator may run:
+
+```
+python -m enterprise.mission_pg_admin resume --tenant garcar --reason 'Approved bounded staging advisory work'
+```
+
+To stop work, use the existing authenticated `runtime/suspend` API or the CLI:
+
+```
+python -m enterprise.mission_pg_admin suspend --tenant garcar --reason 'Operator safety stop for review'
+```
+
+**Worker on the isolated host** (PG backend selected above):
+
+```
+python -m enterprise.mission_worker \
+  --tenant garcar --step stp_APPROVED_STEP_ID --worker-id internal-worker-001 \
+  --input /private/input.json --output /private/result.json
+python -m enterprise.mission_supervisor \
+  --tenant garcar --worker-id internal-worker-002 \
+  --input-dir /private/inputs --output-dir /private/results --limit 10
+```
+
+Omit `--db` for PostgreSQL; SQLite requires it. The worker remains local and
+operates only on SHA-256-pinned, previously operator-approved advisory evidence.
+The API reuses a **bounded, per-process pool**, rejects DSN changes or inherited
+forked pools, and never returns driver errors to callers. Workers close their pools.
+Zero network-provider adapters are added by this release.
+
+### Automated integration evidence
+
+The existing PostgreSQL CI workflow now also tests the **full** FastAPI
+operator/worker sequence against disposable PostgreSQL 16, with a separate
+worker database connection. It checks idempotent mission creation, step approval,
+operator/worker role separation, authorization failure, real internal processing,
+ledger verification, tenant suspension, old-lease revocation and resumption.
+The workflow's insecure-loopback exception is hard-coded to the ephemeral test
+database name `garcar_mission_pg_test` at `127.0.0.1`. This exception cannot
+be used for managed production databases. All other PostgreSQL connections
+require validated TLS with a configured CA root and `sslmode=verify-full`.
+
+### Outstanding production gates
+
+- A real managed PostgreSQL instance with non-admin runtime credentials,
+  restricted network access, verified backups/PITR and tested RPO/RTO.
+- Controlled **SQLite-to-PostgreSQL** migration, dual verification of source
+  and target data, and a documented rollback plan; no import code is invoked
+  by switching `GARCAR_MISSION_BACKEND`.
+- Real OIDC issuer/JWKS key rotation and offboarding tests, ingress controls,
+  per-tenant role boundaries and rate limits.
+- Independently retained audit anchors and evidence-backed incident drills.
+- Human approval to deploy, cut over and decommission any legacy live backend.
+
+A clean CI run establishes contract correctness in ephemeral staging only. It
+is not SOC 2 certification, a production rollout or a revenue event.

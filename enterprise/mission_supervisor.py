@@ -26,7 +26,7 @@ def _private_directory(path: Path) -> Path:
     return resolved
 
 
-def sweep(*, control: MissionControl, tenant: str, worker_id: str,
+def sweep(*, control: object, tenant: str, worker_id: str,
           input_dir: Path, output_dir: Path, limit: int = 20) -> dict:
     """Process at most 20 approved READY steps, skipping unknown inputs.
 
@@ -60,7 +60,7 @@ def sweep(*, control: MissionControl, tenant: str, worker_id: str,
 
 def main() -> int:
     p=argparse.ArgumentParser(description="Run a single bounded authorized advisory queue sweep")
-    p.add_argument("--db",type=Path,required=True)
+    p.add_argument("--db",type=Path,help="Required only for default SQLite; omit for explicit PostgreSQL staging")
     p.add_argument("--tenant",required=True)
     p.add_argument("--worker-id",required=True)
     p.add_argument("--input-dir",type=Path,required=True)
@@ -68,8 +68,9 @@ def main() -> int:
     p.add_argument("--limit",type=int,default=20)
     args=p.parse_args()
     try:
-        result=sweep(control=MissionControl(args.db),tenant=args.tenant,
-            worker_id=args.worker_id,input_dir=args.input_dir,output_dir=args.output_dir,limit=args.limit)
+        with cli_control(args.db) as control:
+            result=sweep(control=control,tenant=args.tenant,
+                worker_id=args.worker_id,input_dir=args.input_dir,output_dir=args.output_dir,limit=args.limit)
     except (MissionError,OSError,ValueError):
         print(json.dumps({"status":"blocked","reason":"advisory_queue_preflight_failed"}))
         return 1

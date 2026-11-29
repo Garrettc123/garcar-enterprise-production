@@ -11,7 +11,8 @@ import json
 import os
 from pathlib import Path
 
-from .mission_control import MissionControl, MissionError, MissionDenied
+from .mission_control import MissionError, MissionDenied
+from .mission_backend import cli_control
 
 MAX_SOURCE_BYTES = 2_000_000
 
@@ -69,7 +70,7 @@ def advisory(capability: str, source_bytes: bytes) -> dict:
     raise MissionDenied("external_or_unregistered_capability")
 
 
-def run_once(*, control: MissionControl, tenant: str, step_id: str, worker_id: str,
+def run_once(*, control: object, tenant: str, step_id: str, worker_id: str,
              source: Path, output: Path) -> dict:
     """Make one privately persisted, digest-pinned advisory result."""
     _private_output(output)
@@ -103,7 +104,7 @@ def run_once(*, control: MissionControl, tenant: str, step_id: str, worker_id: s
 
 def main() -> int:
     p=argparse.ArgumentParser(description="Local, zero-network Garcar advisory agent worker")
-    p.add_argument("--db",type=Path,required=True)
+    p.add_argument("--db",type=Path,help="Required only for default SQLite; omit for explicit PostgreSQL staging")
     p.add_argument("--tenant",required=True)
     p.add_argument("--step",required=True)
     p.add_argument("--worker-id",required=True)
@@ -111,8 +112,9 @@ def main() -> int:
     p.add_argument("--output",type=Path,required=True)
     args=p.parse_args()
     try:
-        result=run_once(control=MissionControl(args.db),tenant=args.tenant,step_id=args.step,
-                        worker_id=args.worker_id,source=args.input,output=args.output)
+        with cli_control(args.db) as control:
+            result=run_once(control=control,tenant=args.tenant,step_id=args.step,
+                            worker_id=args.worker_id,source=args.input,output=args.output)
     except (MissionError,OSError,ValueError):
         print(json.dumps({"status":"blocked","reason":"advisory_worker_could_not_verify_input_or_state"}))
         return 1
