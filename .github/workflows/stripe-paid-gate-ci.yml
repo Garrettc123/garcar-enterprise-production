@@ -1,0 +1,46 @@
+name: Stripe paid-review gate (offline)
+on:
+  pull_request:
+    paths:
+      - 'fulfillment/stripe_paid_gate.py'
+      - 'fulfillment/PAYMENT_TO_DELIVERY_RUNBOOK.md'
+      - 'tests/test_stripe_paid_gate*.py'
+      - 'enterprise/**'
+      - 'requirements.enterprise*.txt'
+      - '.github/workflows/stripe-paid-gate-ci.yml'
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        postgres: ['16', '18']
+    services:
+      postgres:
+        image: postgres:${{ matrix.postgres }}
+        env:
+          POSTGRES_DB: garcar_paid_gate_test
+          POSTGRES_USER: garcar_ci
+          POSTGRES_PASSWORD: garcar_ci
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U garcar_ci -d garcar_paid_gate_test"
+          --health-interval 5s --health-timeout 3s --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements.enterprise.txt -r requirements.enterprise.test.txt
+      - run: python -m compileall -q enterprise fulfillment/stripe_paid_gate.py tests/test_stripe_paid_gate*.py
+      - run: python -m unittest discover -s tests -p test_enterprise_fulfillment.py -v
+      - run: python -m unittest discover -s tests -p 'test_stripe_paid_gate*.py' -v
+        env:
+          GARCAR_PAID_GATE_PG_TEST: '1'
+          GARCAR_PAID_GATE_PG_PORT: ${{ job.services.postgres.ports[5432] }}
