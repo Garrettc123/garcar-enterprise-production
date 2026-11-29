@@ -45,12 +45,16 @@ permissions:
 
 jobs:
   postgres-isolation:
-    name: PostgreSQL 16 tenant and concurrency integration
+    name: PostgreSQL ${{ matrix.pg_version }} tenant and concurrency integration
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        pg_version: ['16', '18']
     timeout-minutes: 12
     services:
       postgres:
-        image: postgres:16
+        image: postgres:${{ matrix.pg_version }}
         env:
           POSTGRES_USER: garcar_ci
           POSTGRES_PASSWORD: ci_ephemeral_only
@@ -86,12 +90,16 @@ jobs:
         run: python -m pytest -q -ra tests/test_mission_pg_contract.py tests/test_mission_pg_integration.py tests/test_mission_pg_http_integration.py tests/test_mission_backend.py tests/test_mission_pg_migrate.py tests/test_mission_pg_image.py tests/test_mission_pg_anchor.py tests/test_mission_pg_anchor_integration.py
 
   postgres-migration:
-    name: PostgreSQL 16 isolated snapshot-import reconciliation
+    name: PostgreSQL ${{ matrix.pg_version }} isolated snapshot-import reconciliation
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        pg_version: ['16', '18']
     timeout-minutes: 12
     services:
       postgres:
-        image: postgres:16
+        image: postgres:${{ matrix.pg_version }}
         env:
           POSTGRES_USER: garcar_ci
           POSTGRES_PASSWORD: ci_ephemeral_only
