@@ -8,18 +8,14 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
-import os
-from pathlib import Path
 import sqlite3
-import stat
 import sys
-from unittest.mock import patch
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 import pytest
 
-from enterprise.mission_control import MissionControl, MissionDenied, MissionError, MissionConflict
+from enterprise.mission_control import MissionControl, MissionDenied, MissionError
 from enterprise.mission_ops import backup
 from enterprise.mission_ops_cli import main as ops_cli
 from enterprise.mission_api import router
@@ -50,7 +46,7 @@ def new(control, tenant="garcar", key="mission-0001"):
 
 def test_new_database_has_v2_tables_and_per_tenant_state(control):
     assert control.ready()
-    mid,sid=new(control)
+    new(control)
     state=control.tenant_status(tenant="garcar")
     assert state["execution_suspended"] is False
     assert state["external_execution_enabled"] is False
@@ -83,7 +79,7 @@ def test_tenant_stop_revokes_all_active_lease_and_blocks_claim(control):
 
 
 def test_only_explicit_resume_unblocks_pending_work(control):
-    mid,sid=new(control)
+    _,sid=new(control)
     control.set_tenant_suspension(tenant="garcar",suspended=True,reason="Suspend pending operator review",now=NOW)
     with pytest.raises(MissionDenied):
         control.lease(tenant="garcar",step_id=sid,worker_id="worker-0001",now=NOW)
@@ -106,7 +102,7 @@ def test_idempotent_suspend_does_not_duplicate_audit(control):
 
 def test_one_tenant_suspension_does_not_halt_another(control):
     new(control,tenant="garcar")
-    mid,sid=new(control,tenant="client-a")
+    _,sid=new(control,tenant="client-a")
     control.set_tenant_suspension(tenant="garcar",suspended=True,reason="Operator temporary halt on garcar",now=NOW)
     lease=control.lease(tenant="client-a",step_id=sid,worker_id="worker-0001",now=NOW)
     assert lease["status"]=="RUNNING"
@@ -125,6 +121,7 @@ def test_concurrent_lease_and_stop_cannot_leave_running_step(control):
             return "blocked"
     with ThreadPoolExecutor(max_workers=2) as pool:
         got=list(pool.map(lease_or_stop,["lease","stop"]))
+    assert len(got)==2
     assert control.worker_step(tenant="garcar",step_id=sid)["status"] != "RUNNING"
     assert control.tenant_status(tenant="garcar")["execution_suspended"]
     assert control.timeline(tenant="garcar",mission_id=mid)["verified"]
@@ -153,8 +150,7 @@ def test_deleted_tenant_control_history_is_detected(control):
 
 
 def test_admission_quota_is_atomic_and_duplicate_allowed(control,monkeypatch):
-    import enterprise.mission_control as mc
-    monkeypatch.setattr(mc,"MAX_PENDING_STEPS",1)
+    monkeypatch.setattr("enterprise.mission_control.MAX_PENDING_STEPS",1)
     mid,sid=new(control)
     assert control.propose(tenant="garcar",mission_id=mid,action_key="task-0001",
         capability="ANALYZE_EVIDENCE",input_sha256=D)["duplicate"]
@@ -168,7 +164,7 @@ def test_admission_quota_is_atomic_and_duplicate_allowed(control,monkeypatch):
 
 
 def test_explicit_legacy_migration_holds_existing_work(control):
-    mid,sid=new(control)
+    _,sid=new(control)
     # Emulate an existing v1 database from before the new tables were shipped.
     with sqlite3.connect(control.path) as db:
         db.execute("DROP TABLE tenant_events")
@@ -185,18 +181,17 @@ def test_explicit_legacy_migration_holds_existing_work(control):
 
 
 def test_cli_migration_requires_explicit_verified_backup_ack(control,monkeypatch,capsys):
-    import enterprise.mission_ops_cli as cli
     monkeypatch.setattr(sys,"argv",["mission_ops","--db",str(control.path),"upgrade-runtime"])
-    assert cli.main()==1
+    assert ops_cli()==1
     assert "blocked" in capsys.readouterr().out
     monkeypatch.setattr(sys,"argv",["mission_ops","--db",str(control.path),"upgrade-runtime",
          "--acknowledge-verified-backup"])
-    assert cli.main()==0
+    assert ops_cli()==0
     assert json.loads(capsys.readouterr().out)["schema"]=="v2"
 
 
 def test_tenant_operator_only_http_controls(control,monkeypatch):
-    mid,sid=new(control)
+    new(control)
     monkeypatch.setenv("GARCAR_MISSION_DB_PATH",str(control.path))
     monkeypatch.setenv("GARCAR_MISSION_TENANTS","garcar")
     monkeypatch.setenv("GARCAR_MISSION_TENANT_TOKENS_JSON",json.dumps({"garcar":{"operator":OP,"worker":WK}}))
@@ -224,7 +219,7 @@ def test_invalid_reason_never_resumes(control):
 
 
 def test_broken_tenant_chain_tip_blocks_new_lease(control):
-    mid,sid=new(control)
+    _,sid=new(control)
     control.set_tenant_suspension(tenant="garcar",suspended=True,
         reason="Pause before checking persistent evidence")
     control.set_tenant_suspension(tenant="garcar",suspended=False,

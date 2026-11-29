@@ -40,7 +40,7 @@ def test_rehearsal_restores_durable_state_and_verifies_chains(tmp_path):
 
 def test_mismatched_backup_digest_creates_no_file(tmp_path):
     c,_=setup(tmp_path)
-    b=backup(c,tmp_path/"backup.sqlite")
+    backup(c,tmp_path/"backup.sqlite")
     dest=tmp_path/"restored.sqlite"
     with pytest.raises(MissionDenied,match="backup_digest_mismatch"):
         rehearse_restore(backup_file=tmp_path/"backup.sqlite",destination=dest,
@@ -50,7 +50,7 @@ def test_mismatched_backup_digest_creates_no_file(tmp_path):
 
 def test_backup_corruption_fails_even_when_hash_recalculated(tmp_path):
     c,_=setup(tmp_path)
-    b=backup(c,tmp_path/"backup.sqlite")
+    backup(c,tmp_path/"backup.sqlite")
     with sqlite3.connect(tmp_path/"backup.sqlite") as db:
         db.execute("UPDATE tenant_events SET kind='FORGED'")
     sha=hashlib.sha256((tmp_path/"backup.sqlite").read_bytes()).hexdigest()
