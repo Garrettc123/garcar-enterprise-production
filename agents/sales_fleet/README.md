@@ -95,3 +95,13 @@ Do not report a sale from email drafts, sent mail, opened checkouts, payment
 intent creation or an active payment link. Reconcile only succeeded live
 payments, buyer identity and authorization before fulfillment. A payment
 health endpoint does not establish end-to-end webhook delivery.
+
+
+For manual GitHub Actions runs, configure the verified-recipient and
+suppression allowlists as GitHub Actions **secrets**, then pass them into the
+fleet job using the existing secret references. Do not place personal email
+lists in committed workflow inputs or terminal logs. Missing secret values
+remain blank and **block all live sends**. For $2,500 installation emails,
+`FLEET_SCOPE_APPROVED_EMAILS` must be populated separately after written
+scope approval. The GAR-530 recipient-bound authorization remains required
+even when these allowlists are present.
