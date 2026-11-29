@@ -1,23 +1,40 @@
-FROM python:3.12-slim-bookworm
+# Dedicated builder performs isolated tests. The release image contains no
+# test dependencies, tests, compilers or pip cache.
+FROM python:3.12-slim-bookworm AS builder
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
-WORKDIR /app
-RUN groupadd --system app && useradd --system --gid app --home-dir /app app
-
-# Staging PostgreSQL is opt-in at build AND runtime. Default image remains
-# compatible with the existing, internal-only SQLite Mission Control.
+WORKDIR /build
 ARG ENABLE_MISSION_POSTGRES=false
 COPY requirements.enterprise.txt requirements.enterprise.test.txt requirements.mission-postgres.txt ./
-RUN pip install --no-cache-dir -r requirements.enterprise.txt -r requirements.enterprise.test.txt \
+RUN python -m venv /opt/runtime \
+    && /opt/runtime/bin/python -m pip install --no-cache-dir -r requirements.enterprise.txt \
     && if [ "$ENABLE_MISSION_POSTGRES" = "true" ]; then \
-         pip install --no-cache-dir -r requirements.mission-postgres.txt; \
+         /opt/runtime/bin/python -m pip install --no-cache-dir -r requirements.mission-postgres.txt; \
        elif [ "$ENABLE_MISSION_POSTGRES" != "false" ]; then \
-         echo 'Invalid ENABLE_MISSION_POSTGRES; expected true or false'; exit 1; \
+         echo 'ENABLE_MISSION_POSTGRES must be true or false'; exit 1; \
        fi
-
+RUN python -m venv /opt/testenv \
+    && /opt/testenv/bin/python -m pip install --no-cache-dir -r requirements.enterprise.txt -r requirements.enterprise.test.txt
+COPY Dockerfile.enterprise ./Dockerfile.enterprise
 COPY enterprise ./enterprise
+# Read-only advisory worker dependencies. Keeping them explicit avoids
+# shipping the rest of the agent orchestration and provider SDK catalog.
+COPY agents/__init__.py ./agents/__init__.py
+COPY agents/sales_fleet ./agents/sales_fleet
+COPY backend/approval_gate ./approval_gate
 COPY tests/test_enterprise_fulfillment.py ./tests/test_enterprise_fulfillment.py
-RUN python -m compileall -q enterprise tests/test_enterprise_fulfillment.py \
-    && python -m unittest discover -s tests -p test_enterprise_fulfillment.py -v
+COPY tests/test_enterprise_http_guard.py ./tests/test_enterprise_http_guard.py
+RUN /opt/testenv/bin/python -m compileall -q enterprise tests \
+    && /opt/testenv/bin/python -m unittest discover -s tests -p 'test_enterprise_*.py' -v
+
+FROM python:3.12-slim-bookworm
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PATH=/opt/runtime/bin:$PATH
+WORKDIR /app
+RUN groupadd --system app && useradd --system --gid app --home-dir /app --no-create-home app
+COPY --from=builder /opt/runtime /opt/runtime
+COPY --from=builder /build/enterprise /app/enterprise
+COPY --from=builder /build/agents /app/agents
+COPY --from=builder /build/approval_gate /app/approval_gate
 USER app
 EXPOSE 8000
-CMD ["uvicorn", "enterprise.api:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers"]
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2).close()" || exit 1
+CMD ["uvicorn", "enterprise.api:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log", "--no-server-header", "--no-proxy-headers"]
