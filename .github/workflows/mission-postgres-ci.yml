@@ -11,9 +11,11 @@ on:
       - 'enterprise/mission_pg_admin.py'
       - 'enterprise/mission_pg_migrate.py'
       - 'enterprise/mission_pg_migrate_cli.py'
+      - 'Dockerfile.enterprise'
       - 'tests/test_mission_pg_*.py'
       - 'tests/test_mission_backend.py'
       - 'tests/test_mission_pg_migrate.py'
+      - 'tests/test_mission_pg_image.py'
       - '.github/workflows/mission-postgres-ci.yml'
       - 'requirements.mission-postgres.txt'
   push:
@@ -27,9 +29,11 @@ on:
       - 'enterprise/mission_pg_admin.py'
       - 'enterprise/mission_pg_migrate.py'
       - 'enterprise/mission_pg_migrate_cli.py'
+      - 'Dockerfile.enterprise'
       - 'tests/test_mission_pg_*.py'
       - 'tests/test_mission_backend.py'
       - 'tests/test_mission_pg_migrate.py'
+      - 'tests/test_mission_pg_image.py'
       - '.github/workflows/mission-postgres-ci.yml'
       - 'requirements.mission-postgres.txt'
   workflow_dispatch:
@@ -77,7 +81,7 @@ jobs:
       - name: Compile adapter and contract tests
         run: python -m compileall -q enterprise/mission_*.py tests/test_mission_pg_*.py tests/test_mission_backend.py
       - name: Execute offline contracts and REAL PostgreSQL integration
-        run: python -m pytest -q -ra tests/test_mission_pg_contract.py tests/test_mission_pg_integration.py tests/test_mission_pg_http_integration.py tests/test_mission_backend.py tests/test_mission_pg_migrate.py
+        run: python -m pytest -q -ra tests/test_mission_pg_contract.py tests/test_mission_pg_integration.py tests/test_mission_pg_http_integration.py tests/test_mission_backend.py tests/test_mission_pg_migrate.py tests/test_mission_pg_image.py
 
   postgres-migration:
     name: PostgreSQL 16 isolated snapshot-import reconciliation

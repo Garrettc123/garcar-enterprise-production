@@ -189,3 +189,23 @@ freeze, final delta validation, point-in-time recovery, and a separately
 approved rollback/reconciliation procedure. The migration's correctness tests
 run against a real, **independent** ephemeral PostgreSQL 16 CI service in a
 separate job so the empty-target requirement is genuinely exercised.
+
+### Build an isolated PostgreSQL-capable staging image
+
+The enterprise container preserves its previous default. The optional
+PostgreSQL connection-pool dependency is installed **only** with this explicit
+build argument:
+
+```
+docker build -f Dockerfile.enterprise --build-arg ENABLE_MISSION_POSTGRES=true \
+  -t garcar-mission-staging:reviewed .
+```
+
+Building the image does **not** provision PostgreSQL, set secrets, route
+production traffic, activate tenants, or perform a cutover. Supply the
+staging-only backend acknowledgment and verified TLS configuration at runtime,
+never as Docker build arguments, image layers, build logs or committed files.
+Do not deploy the image publicly without a separate security and availability
+assessment. Production Docker builds without the flag still omit the optional
+PostgreSQL pool driver, so accidentally enabling the runtime backend alone
+fails closed rather than opening an unverified connection.
