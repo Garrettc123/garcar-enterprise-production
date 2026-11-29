@@ -1,6 +1,7 @@
 """Real TestClient HTTP requests against a private SQLite ledger, no external actions."""
 from __future__ import annotations
 import hashlib
+import json
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -20,9 +21,12 @@ class APITests(unittest.TestCase):
         self.tmp=TemporaryDirectory();self.addCleanup(self.tmp.cleanup)
         path=Path(self.tmp.name)/"db.sqlite"
         MissionControl(path).bootstrap()
+        keys={"garcar":{"operator":TOKEN_OPERATOR,"worker":TOKEN_WORKER},
+              "client-a":{"operator":"client-a-operator-test-token-01234567890123",
+                          "worker":"client-a-worker-test-token-012345678901234"}}
         self.env=patch.dict(os.environ,{
             "GARCAR_MISSION_DB_PATH":str(path),"GARCAR_MISSION_TENANTS":"garcar,client-a",
-            "GARCAR_MISSION_OPERATOR_TOKEN":TOKEN_OPERATOR,"GARCAR_MISSION_WORKER_TOKEN":TOKEN_WORKER,
+            "GARCAR_MISSION_TENANT_TOKENS_JSON":json.dumps(keys),
         });self.env.start();self.addCleanup(self.env.stop)
         app=FastAPI();app.include_router(router)
         self.client=TestClient(app)
@@ -70,12 +74,12 @@ class APITests(unittest.TestCase):
         self.assertEqual(self.client.get(self.root+f"/missions/{mid}",headers=self.worker).status_code,401)
         other={"Authorization":"Bearer "+TOKEN_OPERATOR,"X-Garcar-Tenant":"client-a"}
         self.assertEqual(self.client.get(self.root+f"/missions/{mid}",headers=other).status_code,404)
-        other_tenant={"Authorization":"Bearer "+TOKEN_OPERATOR,"X-Garcar-Tenant":"client-a"}
+        other_tenant={"Authorization":"Bearer client-a-operator-test-token-01234567890123","X-Garcar-Tenant":"client-a"}
         self.assertEqual(self.client.get("/v1/mission-control/tenants/client-a/missions/"+mid,headers=other_tenant).status_code,403)
         self.assertEqual(self.client.get(self.root+f"/missions/{mid}").status_code,404)
 
     def test_inactive_secret_configuration_fails_closed(self):
-        with patch.dict(os.environ,{"GARCAR_MISSION_WORKER_TOKEN":""}):
+        with patch.dict(os.environ,{"GARCAR_MISSION_TENANT_TOKENS_JSON":"{}"}):
             self.assertEqual(self.client.get("/v1/mission-control/readyz").status_code,503)
             self.assertEqual(self.create().status_code,503)
 

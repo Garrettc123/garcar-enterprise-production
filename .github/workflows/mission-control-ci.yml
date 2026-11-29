@@ -1,5 +1,4 @@
-name: Garcar Mission Control — bounded worker CI
-
+name: Garcar Mission Control — enterprise security regression
 on:
   pull_request:
     paths:
@@ -17,14 +16,15 @@ on:
       - 'tests/test_mission_*.py'
       - '.github/workflows/mission-control-ci.yml'
   workflow_dispatch:
-
+concurrency:
+  group: mission-control-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
-
 jobs:
   mission-control:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -35,7 +35,7 @@ jobs:
       - name: Install pinned enterprise/test dependencies
         run: |
           python -m pip install -r requirements.enterprise.txt -r requirements.enterprise.test.txt pytest==9.0.2
-      - name: Compile bounded mission components
-        run: python -m compileall -q enterprise tests/test_mission_control.py tests/test_mission_api.py tests/test_mission_worker.py tests/test_mission_integration.py
-      - name: Verify real local state-machine and API/worker tests
-        run: python -m pytest -q tests/test_mission_control.py tests/test_mission_api.py tests/test_mission_worker.py tests/test_mission_integration.py
+      - name: Compile all mission modules
+        run: python -m compileall -q enterprise tests/test_mission_*.py
+      - name: Verify all state, role, worker, backup and audit tests
+        run: python -m pytest -q tests/test_mission_*.py

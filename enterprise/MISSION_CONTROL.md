@@ -72,3 +72,90 @@ python -m enterprise.mission_worker --db /private/garcar/mission-control.sqlite3
 `ANALYZE_EVIDENCE` inventories the input's type and count **without asserting buyer verification**. `CHECK_POLICY` invokes the existing Garcar commercial offer/suppression gate. `PREPARE_UNSENT_DRAFT` invokes the existing private revenue mission preparation logic, which may include personal data in the private output and still requires GAR-530 for any send. `REVIEW_SCOPE` reports missing agreement fields and explicitly sets payment/signature verification to **unverified**. Missing source file, mismatched digest, unapproved step, non-private output location or unregistered capability fail closed.
 
 This implementation is single-node only. It must not be scaled to multiple container replicas or offered directly to external tenants without porting the ledger and atomic lease protocol to a managed transactional database and adding tenant-scoped identity controls.
+
+
+## Mission Control X55 hardening release — 2026-11-29
+
+This is a **revision of the same single-node advisory control plane**, not a
+claim of 55x performance or an unrestricted autonomous production system.
+Changes are designed to be backward compatible with existing SQLite rows:
+
+- **Tenant-scoped role secrets:** For multiple allowed tenants,
+  `GARCAR_MISSION_TENANT_TOKENS_JSON` must be a secret-managed JSON object
+  mapping each tenant to `operator` and `worker` strings, each independently
+  random and >=32 characters. Every configured tenant must have its own distinct
+  operator and worker token. Shared global tokens now fail closed in multi-tenant
+  mode. Single-tenant legacy `GARCAR_MISSION_OPERATOR_TOKEN` and
+  `GARCAR_MISSION_WORKER_TOKEN` remain supported. Never publish JSON containing
+  actual tokens, including in workflow logs or GitHub issues. This is still
+  token-based isolation, **not an OIDC/SSO customer identity provider**.
+- **Atomic worker queue:** Approved READY actions can be claimed with
+  `POST /v1/mission-control/tenants/{tenant}/steps/claim-next` by a worker
+  role, with a bounded 10–300 second token lease. The transaction prevents two
+  concurrent claims of the same action. No missing input is fabricated.
+- **Emergency suspension:** `GARCAR_MISSION_KILL_FILE` may contain the absolute
+  pathname of a restricted operator-owned marker file. When that file exists,
+  both explicit lease and claim-next fail closed. The marker is managed by the
+  local operator outside this API. It blocks new leases but **does not remotely
+  stop a worker that already holds a lease**; cancelling its step invalidates
+  the stored lease token and prevents late completion.
+- **Revocation:** Operator `POST .../tenants/{tenant}/steps/{id}/cancel`
+  accepts an 8–240 character reason; a cancellation hashes the reason into the
+  per-mission timeline, nulls the lease token and sets the compatible terminal
+  status `REJECTED`. It never changes a completed action and cannot cancel
+  real side effects of some outside service.
+- **Operational observability:** Operator `GET .../tenants/{tenant}/steps`
+  supports `status`, `limit` (1–100) and `offset` (0–10000); operator
+  `GET .../tenants/{tenant}/metrics` reports status totals without PII, private
+  customer records, gross sales, credentials or lease tokens. Worker role
+  cannot read these operator endpoints.
+- **Bounded local supervisor:** run one sweep of up to 20 pre-approved internal
+  advisory jobs, **not** a resident daemon. The operator first stores the
+  exact authorized input bytes as `/private/input/<sha256>.json`, where the
+  file name is the SHA-256 used in the previously approved step. Then run:
+
+  ```sh
+  python -m enterprise.mission_supervisor \
+    --db /private/garcar/mission.sqlite3 \
+    --tenant garcar --worker-id worker-operator-approved \
+    --input-dir /private/input --output-dir /private/output --limit 20
+  ```
+
+  No webhook, messaging, trading, billing or paid provider connection is
+  created. The supervisor skips missing data and unapproved tasks. Output
+  contains potentially sensitive evidence and must remain owner-restricted.
+  It is not automatically scheduled or provisioned by this release.
+- **Transactional verified backup:** `python -m enterprise.mission_ops_cli
+  --db /private/garcar/mission.sqlite3 backup --output
+  /private/backups/mission-20261129.sqlite3`. This uses SQLite's online backup
+  API, verifies SQL integrity and all mission audit chains, and refuses to
+  overwrite an existing destination. It reports `production_restore_validated`
+  as **false** until a separate real restoration exercise is performed. Keep
+  backup directories mode 0700, encrypted at rest, and independently retained.
+- **Signed mission checkpoint:** An operator may set the separately managed
+  `GARCAR_MISSION_AUDIT_SIGNING_KEY` (>=32 bytes) and run:
+
+  ```sh
+  python -m enterprise.mission_ops_cli --db /private/garcar/mission.sqlite3 \
+    checkpoint --tenant garcar --mission mis_REAL_ID \
+    --output /private/checkpoints/mission-0001.json
+  python -m enterprise.mission_ops_cli --db /private/garcar/mission.sqlite3 \
+    verify --checkpoint /private/checkpoints/mission-0001.json
+  ```
+
+  The HMAC verifies the stored mission event hash at the signed sequence. This
+  checkpoint is **not independently published or protected against rollback**;
+  store a verified copy on a separate append-only or WORM service before
+  asserting independent tamper resistance. Never store its key in the repo.
+
+### Release constraints that remain
+
+This remains a single-node, private-network, internal advisory system. No
+managed PostgreSQL, SSO/OIDC, customer-facing tenant IAM, cross-region active
+replicas, real-money execution, bank access, enterprise SOC 2 attestation,
+verified restore drills, or externally anchored audit service has been
+activated. Local smoke tests and GitHub CI are evidence of code behavior,
+not a substitute for production verification. Existing GAR-530 approvals still
+apply at every eventual send or charge boundary; Mission Control decisions
+**never authorize an external side effect**. Do not deploy or merge until all
+required checks pass on the exact commit.

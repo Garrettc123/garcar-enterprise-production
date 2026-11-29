@@ -6,11 +6,12 @@ outbound adapters. Tokens must be different, >=32 chars and set explicitly.
 from __future__ import annotations
 
 import hmac
+import json
 import os
 from pathlib import Path
 import sqlite3
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Request, Query
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -51,22 +52,71 @@ class CompletionInput(StrictModel):
     success: bool
 
 
+class ClaimInput(StrictModel):
+    worker_id: str = Field(min_length=4, max_length=128)
+    seconds: int = Field(default=60, ge=10, le=300)
+    capability: str | None = Field(default=None, max_length=60)
+
+
+class CancelInput(StrictModel):
+    reason: str = Field(min_length=8, max_length=240)
+
+
+def _configuration():
+    """Resolve isolated tenant credentials; reject shared multi-tenant tokens.
+
+    Legacy env credentials are accepted only for exactly one tenant.
+    Nothing in this module creates, exports or logs secrets.
+    """
+    tenants = {v.strip() for v in os.getenv("GARCAR_MISSION_TENANTS", "").split(",") if v.strip()}
+    if not tenants or any(not TENANT.fullmatch(t) for t in tenants):
+        return None
+    path = os.getenv("GARCAR_MISSION_DB_PATH", "")
+    if not path or not Path(path).is_absolute():
+        return None
+    raw = os.getenv("GARCAR_MISSION_TENANT_TOKENS_JSON", "")
+    if raw:
+        try:
+            mapping = json.loads(raw)
+        except ValueError:
+            return None
+        if not isinstance(mapping, dict) or set(mapping) != tenants:
+            return None
+        credentials = {}
+        all_tokens = []
+        for tenant in tenants:
+            entry = mapping.get(tenant)
+            if not isinstance(entry, dict) or set(entry) != {"operator", "worker"}:
+                return None
+            op, wk = entry["operator"], entry["worker"]
+            if not isinstance(op, str) or not isinstance(wk, str) or len(op)<32 or len(wk)<32:
+                return None
+            credentials[tenant] = (op, wk)
+            all_tokens.extend((op,wk))
+        if len(set(all_tokens)) != len(all_tokens):
+            return None
+        return tenants, credentials
+    if len(tenants) != 1:
+        return None
+    op = os.getenv("GARCAR_MISSION_OPERATOR_TOKEN", "")
+    wk = os.getenv("GARCAR_MISSION_WORKER_TOKEN", "")
+    if len(op)<32 or len(wk)<32 or hmac.compare_digest(op,wk):
+        return None
+    return tenants, {next(iter(tenants)): (op,wk)}
+
+
 def _auth(request: Request, tenant: str, *, worker: bool = False):
-    if not TENANT.fullmatch(tenant):
+    if not TENANT.fullmatch(tenant) or request.headers.get("x-garcar-tenant") != tenant:
         return JSONResponse(status_code=404, content={"error": "tenant_not_found"})
-    allowed = set(filter(None,(x.strip() for x in os.getenv("GARCAR_MISSION_TENANTS", "").split(","))))
-    if tenant not in allowed or request.headers.get("x-garcar-tenant") != tenant:
-        return JSONResponse(status_code=404, content={"error": "tenant_not_found"})
-    operator_token = os.getenv("GARCAR_MISSION_OPERATOR_TOKEN", "")
-    worker_token = os.getenv("GARCAR_MISSION_WORKER_TOKEN", "")
-    db_path = os.getenv("GARCAR_MISSION_DB_PATH", "")
-    if (len(operator_token) < 32 or len(worker_token) < 32 or
-        hmac.compare_digest(operator_token,worker_token) or
-        not Path(db_path).is_absolute()):
+    configured = _configuration()
+    if configured is None:
         return JSONResponse(status_code=503, content={"error": "mission_control_not_configured"})
+    allowed, credentials = configured
+    if tenant not in allowed:
+        return JSONResponse(status_code=404, content={"error": "tenant_not_found"})
+    operator_token, worker_token = credentials[tenant]
     token = worker_token if worker else operator_token
-    actual = request.headers.get("authorization", "")
-    if not hmac.compare_digest(actual, "Bearer " + token):
+    if not hmac.compare_digest(request.headers.get("authorization", ""), "Bearer " + token):
         return JSONResponse(status_code=401, content={"error": "unauthorized"})
     return None
 
@@ -90,22 +140,14 @@ def _dispatch(request: Request, tenant: str, fn, *, worker: bool = False):
 
 @router.get("/readyz")
 def control_ready():
-    allowed = os.getenv("GARCAR_MISSION_TENANTS", "")
-    if not allowed:
-        return JSONResponse(status_code=503,content={"status":"blocked"})
-    # A health check must not reveal tenant names, tokens, or DB details.
-    op = os.getenv("GARCAR_MISSION_OPERATOR_TOKEN", "")
-    wk = os.getenv("GARCAR_MISSION_WORKER_TOKEN", "")
-    path = os.getenv("GARCAR_MISSION_DB_PATH", "")
-    if len(op)<32 or len(wk)<32 or hmac.compare_digest(op,wk) or not Path(path).is_absolute():
+    if _configuration() is None:
         return JSONResponse(status_code=503,content={"status":"blocked"})
     try:
-        if MissionControl(path).ready():
+        if MissionControl(os.environ["GARCAR_MISSION_DB_PATH"]).ready():
             return {"status":"ready","live_execution_enabled":False}
     except (OSError, sqlite3.Error, MissionError):
-        # Fail closed, without exposing private path/connection details.
-        return JSONResponse(status_code=503, content={"status": "blocked"})
-    return JSONResponse(status_code=503, content={"status": "blocked"})
+        pass
+    return JSONResponse(status_code=503, content={"status":"blocked"})
 
 
 @router.post("/tenants/{tenant}/missions",status_code=201)
@@ -141,3 +183,28 @@ def lease_step(tenant: str, step_id: str, body: LeaseInput, request: Request):
 @router.post("/tenants/{tenant}/steps/{step_id}/complete")
 def complete_step(tenant: str, step_id: str, body: CompletionInput, request: Request):
     return _dispatch(request,tenant, lambda c: c.complete(tenant=tenant,step_id=step_id,**body.model_dump()),worker=True)
+
+
+@router.get("/tenants/{tenant}/steps")
+def list_steps(tenant: str, request: Request, status: str | None = None,
+               limit: int = Query(25, ge=1, le=100),
+               offset: int = Query(0, ge=0, le=10000)):
+    return _dispatch(request, tenant, lambda c: c.list_steps(
+        tenant=tenant,status=status,limit=limit,offset=offset))
+
+
+@router.get("/tenants/{tenant}/metrics")
+def mission_metrics(tenant: str, request: Request):
+    return _dispatch(request, tenant, lambda c: c.metrics(tenant=tenant))
+
+
+@router.post("/tenants/{tenant}/steps/claim-next")
+def claim_next_step(tenant: str, body: ClaimInput, request: Request):
+    return _dispatch(request, tenant, lambda c: c.claim_next(
+        tenant=tenant, **body.model_dump()), worker=True)
+
+
+@router.post("/tenants/{tenant}/steps/{step_id}/cancel")
+def cancel_step(tenant: str, step_id: str, body: CancelInput, request: Request):
+    return _dispatch(request, tenant, lambda c: c.cancel(
+        tenant=tenant, step_id=step_id, reason=body.reason))

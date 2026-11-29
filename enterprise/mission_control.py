@@ -279,25 +279,126 @@ class MissionControl:
         if type(seconds) is not int or not 10 <= seconds <= 300:
             raise MissionError("invalid_lease_duration")
         t = _utc(now)
+        self._require_execution_enabled()
         with self._tx() as db:
             step = self._step(db,tenant,step_id)
-            if step["status"] == "RUNNING":
-                if not step["lease_expires_at"] or datetime.fromisoformat(step["lease_expires_at"]) > t:
-                    raise MissionConflict("step_lease_active")
-            elif step["status"] != "READY":
-                raise MissionConflict("step_not_ready")
-            if step["attempts"] >= 3:
-                db.execute("UPDATE steps SET status='REVIEW_REQUIRED',lease_token_hash=NULL,lease_expires_at=NULL WHERE id=?",(step_id,))
-                self._event(db,tenant,step["mission_id"],"STEP_REVIEW_REQUIRED",{"step_id":step_id},now=t)
-                return {"step_id":step_id,"status":"REVIEW_REQUIRED","lease_token":None}
-            token = secrets.token_urlsafe(32)
-            expires = t+timedelta(seconds=seconds)
-            db.execute("""UPDATE steps SET status='RUNNING',attempts=attempts+1,
-                 lease_token_hash=?,lease_expires_at=? WHERE id=? AND tenant=?""",
-                 (hashlib.sha256(token.encode()).hexdigest(),_iso(expires),step_id,tenant))
-            self._event(db,tenant,step["mission_id"],"STEP_LEASED",
-                        {"step_id":step_id,"worker_id_sha256":hashlib.sha256(worker_id.encode()).hexdigest(),"attempt":step["attempts"]+1},now=t)
-            return {"step_id":step_id,"status":"RUNNING","lease_token":token,"expires_at":_iso(expires)}
+            return self._lease_locked(db, tenant=tenant, step=step,
+                                      worker_id=worker_id, seconds=seconds, now=t)
+
+    @staticmethod
+    def _lease_locked(db: sqlite3.Connection, *, tenant: str, step: sqlite3.Row,
+                      worker_id: str, seconds: int, now: datetime) -> dict:
+        t = now
+        step_id = step["id"]
+        if step["status"] == "RUNNING":
+            if not step["lease_expires_at"] or datetime.fromisoformat(step["lease_expires_at"]) > t:
+                raise MissionConflict("step_lease_active")
+        elif step["status"] != "READY":
+            raise MissionConflict("step_not_ready")
+        if step["attempts"] >= 3:
+            db.execute("UPDATE steps SET status='REVIEW_REQUIRED',lease_token_hash=NULL,lease_expires_at=NULL WHERE id=?",(step_id,))
+            MissionControl._event(db,tenant,step["mission_id"],"STEP_REVIEW_REQUIRED",{"step_id":step_id},now=t)
+            return {"step_id":step_id,"status":"REVIEW_REQUIRED","lease_token":None}
+        token = secrets.token_urlsafe(32)
+        expires = t+timedelta(seconds=seconds)
+        db.execute("""UPDATE steps SET status='RUNNING',attempts=attempts+1,
+             lease_token_hash=?,lease_expires_at=? WHERE id=? AND tenant=?""",
+             (hashlib.sha256(token.encode()).hexdigest(),_iso(expires),step_id,tenant))
+        MissionControl._event(db,tenant,step["mission_id"],"STEP_LEASED",
+                    {"step_id":step_id,"worker_id_sha256":hashlib.sha256(worker_id.encode()).hexdigest(),"attempt":step["attempts"]+1},now=t)
+        return {"step_id":step_id,"status":"RUNNING","lease_token":token,"expires_at":_iso(expires)}
+
+    @staticmethod
+    def _require_execution_enabled() -> None:
+        """Persistent, independent operator kill marker blocks ALL new leases."""
+        configured = os.environ.get("GARCAR_MISSION_KILL_FILE", "")
+        if not configured:
+            return
+        path = Path(configured)
+        if not path.is_absolute() or path.is_symlink():
+            raise MissionDenied("execution_kill_configuration_invalid")
+        if path.exists():
+            raise MissionDenied("execution_suspended_by_operator")
+
+    def claim_next(self, *, tenant: str, worker_id: str, seconds: int = 60,
+                   capability: str | None = None, now: datetime | None = None) -> dict:
+        """Atomically claim one approved READY advisory action, or return empty.
+
+        This method deliberately does not auto-retry an expired RUNNING job:
+        those require deliberate review or a specific explicit lease attempt.
+        """
+        _validate_tenant(tenant)
+        _validate_key(worker_id)
+        if type(seconds) is not int or not 10 <= seconds <= 300:
+            raise MissionError("invalid_lease_duration")
+        if capability is not None and capability not in CAPABILITIES:
+            raise MissionDenied("capability_not_registered_or_external_effect")
+        self._require_execution_enabled()
+        t = _utc(now)
+        with self._tx() as db:
+            sql = "SELECT * FROM steps WHERE tenant=? AND status='READY' AND attempts<3"
+            params: list = [tenant]
+            if capability is not None:
+                sql += " AND capability=?"
+                params.append(capability)
+            sql += " ORDER BY created_at,id LIMIT 1"
+            step = db.execute(sql, params).fetchone()
+            if step is None:
+                return {"status": "EMPTY", "step_id": None, "lease_token": None}
+            return self._lease_locked(db, tenant=tenant, step=step,
+                                      worker_id=worker_id, seconds=seconds, now=t)
+
+    def cancel(self, *, tenant: str, step_id: str, reason: str,
+               now: datetime | None = None) -> dict:
+        """Operator emergency invalidation of pending/running internal work.
+
+        Reuses REJECTED in the existing on-disk status enum for compatibility
+        with databases created by the original Mission Control release.
+        """
+        _validate_tenant(tenant)
+        if not isinstance(reason, str) or not 8 <= len(reason.strip()) <= 240:
+            raise MissionError("invalid_cancellation_reason")
+        with self._tx() as db:
+            step = self._step(db, tenant, step_id)
+            if step["status"] not in {"WAITING_APPROVAL", "READY", "RUNNING"}:
+                raise MissionConflict("cannot_cancel_terminal_step")
+            db.execute("""UPDATE steps SET status='REJECTED',
+                lease_token_hash=NULL,lease_expires_at=NULL
+                WHERE id=? AND tenant=?""", (step_id, tenant))
+            self._event(db, tenant, step["mission_id"], "STEP_CANCELLED",
+                        {"step_id": step_id, "reason_sha256":
+                         hashlib.sha256(reason.strip().encode()).hexdigest()},now=now)
+            return {"step_id": step_id, "status": "REJECTED", "cancelled": True}
+
+    def list_steps(self, *, tenant: str, status: str | None = None,
+                   limit: int = 25, offset: int = 0) -> dict:
+        """Tenant-scoped operational queue; avoids buyer data and lease tokens."""
+        _validate_tenant(tenant)
+        allowed = {"WAITING_APPROVAL", "READY", "RUNNING", "SUCCEEDED", "FAILED", "REJECTED", "REVIEW_REQUIRED"}
+        if status is not None and status not in allowed:
+            raise MissionError("invalid_status_filter")
+        if type(limit) is not int or not 1 <= limit <= 100 or type(offset) is not int or not 0 <= offset <= 10000:
+            raise MissionError("invalid_pagination")
+        with closing(self._connect()) as db:
+            statement = "SELECT id,mission_id,capability,status,attempts,created_at FROM steps WHERE tenant=?"
+            params: list = [tenant]
+            if status is not None:
+                statement += " AND status=?"
+                params.append(status)
+            statement += " ORDER BY created_at,id LIMIT ? OFFSET ?"
+            rows = db.execute(statement, (*params, limit+1, offset)).fetchall()
+            return {"tenant": tenant, "steps": [dict(v) for v in rows[:limit]],
+                    "next_offset": offset+limit if len(rows)>limit else None}
+
+    def metrics(self, *, tenant: str) -> dict:
+        """Private, non-PII operational aggregate. Not business revenue."""
+        _validate_tenant(tenant)
+        with closing(self._connect()) as db:
+            missions = db.execute("SELECT COUNT(*) FROM missions WHERE tenant=?",(tenant,)).fetchone()[0]
+            statuses = {r["status"]:r["n"] for r in db.execute(
+                "SELECT status,COUNT(*) n FROM steps WHERE tenant=? GROUP BY status",(tenant,))}
+            return {"tenant":tenant,"mission_count":missions,"step_counts":statuses,
+                    "revenue_verified_usd":None,"external_execution_enabled":False}
 
     def complete(self, *, tenant: str, step_id: str, lease_token: str,
                  result_sha256: str, success: bool, now: datetime | None = None) -> dict:
