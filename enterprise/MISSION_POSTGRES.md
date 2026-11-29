@@ -210,7 +210,6 @@ assessment. Production Docker builds without the flag still omit the optional
 PostgreSQL pool driver, so accidentally enabling the runtime backend alone
 fails closed rather than opening an unverified connection.
 
-
 ## Signed PostgreSQL audit checkpoints (operator-initiated, no external publishing)
 
 This staging upgrade adds `enterprise.mission_pg_anchor` and its CLI. It takes a
