@@ -104,3 +104,15 @@ def test_revenue_pain_engine_does_not_regenerate_retired_offer():
         assert "buy.stripe.com" not in asset["sms"]
         assert "buy.stripe.com" not in asset["linkedin"]
         assert asset["url"].startswith("https://buy.stripe.com/")
+
+
+def test_workflow_wires_verified_recipients_without_disabling_approval_gate():
+    from pathlib import Path
+    workflow = (Path(__file__).resolve().parents[1]
+                / ".github" / "workflows" / "sales-fleet.yml").read_text()
+    assert "secrets.FLEET_VERIFIED_EMAILS" in workflow
+    assert "secrets.FLEET_SCOPE_APPROVED_EMAILS" in workflow
+    assert "secrets.FLEET_SUPPRESSED_COMPANIES" in workflow
+    assert "secrets.APPROVAL_VERIFY_KEY" in workflow
+    assert "workflow_dispatch:" in workflow
+    assert "cron:" not in workflow
