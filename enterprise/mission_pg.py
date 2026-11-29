@@ -17,7 +17,6 @@ from datetime import datetime, timedelta
 import hashlib
 import hmac
 import json
-import os
 import secrets
 from uuid import uuid4
 
