@@ -233,3 +233,18 @@ def test_broken_tenant_chain_tip_blocks_new_lease(control):
         db.execute("DELETE FROM tenant_events WHERE tenant='garcar' AND seq=2")
     with pytest.raises(MissionDenied,match="tenant_control_audit_unverified"):
         control.lease(tenant="garcar",step_id=sid,worker_id="worker-0001")
+
+
+def test_migration_revokes_existing_running_leases(control):
+    mid,sid=new(control)
+    leased=control.lease(tenant="garcar",step_id=sid,worker_id="worker-0001",now=NOW)
+    with sqlite3.connect(control.path) as db:
+        db.execute("DROP TABLE tenant_events")
+        db.execute("DROP TABLE tenant_runtime")
+    outcome=control.migrate_runtime_schema()
+    assert outcome["tenants_newly_suspended"]==1
+    assert control.worker_step(tenant="garcar",step_id=sid)["status"]=="REJECTED"
+    with pytest.raises(MissionDenied,match="lease_token_mismatch"):
+        control.complete(tenant="garcar",step_id=sid,lease_token=leased["lease_token"],
+            result_sha256=D,success=True,now=NOW+timedelta(seconds=2))
+    assert control.timeline(tenant="garcar",mission_id=mid)["verified"]

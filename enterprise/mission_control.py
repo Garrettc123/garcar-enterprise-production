@@ -215,8 +215,16 @@ class MissionControl:
                     VALUES (?,1,?,?)""", (tenant, _iso(),hashlib.sha256(b"migration_hard_stop").hexdigest()))
                 if cursor.rowcount:
                     created += 1
+                    running=[dict(r) for r in db.execute("""SELECT id,mission_id FROM steps
+                        WHERE tenant=? AND status='RUNNING'""",(tenant,))]
+                    db.execute("""UPDATE steps SET status='REJECTED',
+                        lease_token_hash=NULL,lease_expires_at=NULL
+                        WHERE tenant=? AND status='RUNNING'""",(tenant,))
+                    for item in running:
+                        self._event(db,tenant,item["mission_id"],"STEP_REVOKED_BY_V2_MIGRATION",
+                                    {"step_id":item["id"]})
                     self._tenant_event(db, tenant, "TENANT_MIGRATED_SUSPENDED",
-                                       {"existing_missions": True})
+                                       {"existing_missions": True,"revoked_leases":len(running)})
             return {"schema": "v2", "tenants_newly_suspended": created,
                     "existing_tenants_seen": len(existing)}
 
@@ -578,6 +586,7 @@ class MissionControl:
                 raise MissionConflict("completion_payload_conflict")
             if step["status"] != "RUNNING":
                 raise MissionConflict("step_not_running")
+            self._tenant_active_locked(db, tenant)
             if not step["lease_expires_at"] or datetime.fromisoformat(step["lease_expires_at"]) <= t:
                 raise MissionDenied("lease_expired")
             db.execute("UPDATE steps SET status=?,result_sha256=?,lease_expires_at=NULL WHERE id=? AND tenant=?",

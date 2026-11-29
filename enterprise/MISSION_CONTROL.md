@@ -191,7 +191,9 @@ additional defense-in-depth controls, NOT a certificate of production readiness:
   overwrites a live DB and does not prove offsite DR or your RTO/RPO.
 - **Explicit legacy migration**: migration from previous X55 DBs is manual,
   not triggered by HTTP or by starting a worker. Existing tenants are inserted
-  as **SUSPENDED**. The operator must review the migration and explicitly
+  as **SUSPENDED**, and any pre-migration RUNNING lease is atomically
+  revoked. A worker holding an old lease token cannot complete after the
+  migration. The operator must review the migration and explicitly
   resume each tenant; no implicit reactivation after restart.
 
 ### Upgrade safely from an existing X55 SQLite database
