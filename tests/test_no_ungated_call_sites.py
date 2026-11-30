@@ -94,9 +94,9 @@ def test_stripe_read_only_exception_rejects_mutations():
     assert not _verified_read_only_charge_adapter(
         path, source.replace('method="GET"', 'method="POST"'))
     assert not _verified_read_only_charge_adapter(
-        path, source + "\\nstripe.PaymentIntent.create(amount=1)\\n")
+        path, source + chr(10) + "stripe.PaymentIntent.create(amount=1)" + chr(10))
     assert not _verified_read_only_charge_adapter(
-        path, source + "\\nRequest('https://api.stripe.com/v1/charges')\\n")
+        path, source + chr(10) + "Request('https://api.stripe.com/v1/charges')" + chr(10))
 
 
 def test_js_send_charge_dial_sites_reference_approval_gate():
