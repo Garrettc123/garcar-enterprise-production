@@ -2,7 +2,14 @@
 
 A runnable no-third-party-dependency Python full-stack portal for the **$497 Lead Follow-Up Review**, including public intake, Stripe live payment verification, offline-review integration, and a protected operator console.
 
-**Start:** `GARCAR_OPERATOR_TOKEN=<long-secret> ./launch_garcar.sh` from a directory containing `portal/` and `fulfillment/callback_review.py` (existing in Garcar Enterprise Production). Open http://127.0.0.1:8091. See `docs/CASHFLOW_DEPLOYMENT.md` for real-data authorization, Stripe restricted-key setup and delivery.
+**Start** from a directory containing `portal/` and `fulfillment/callback_review.py` (already in Garcar Enterprise Production):
+
+```bash
+export GARCAR_OPERATOR_TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(36))')"
+./launch_garcar.sh
+```
+
+Open http://127.0.0.1:8091. See `docs/CASHFLOW_DEPLOYMENT.md` for data authorization, Stripe restricted-key setup and delivery.
 
 This ZIP is designed to be applied to the existing `Garrettc123/garcar-enterprise-production` repository; it does not bundle that repository's already-existing customer CSV processor. Unit tests run with `python -m unittest discover -s tests -p test_portal.py -v`.
 
