@@ -178,6 +178,47 @@ class WebContracts(unittest.TestCase):
         with store.connect(self.server.db_path) as db:
             self.assertEqual(db.execute("SELECT COUNT(*) FROM webhook_events").fetchone()[0],0)
 
+    def test_operator_lifecycle_payment_authorization_and_delivery(self):
+        body={"company":"Acme LLC","contact_name":"Buyer Test","contact_email":BUYER,"problem":"Follow-up is unclear","consent":True,"website":""}
+        order=self.call("/api/intake",method="POST",payload=body)[1]["order_id"]
+        receipt={"session_id":SESSION_ID,"intent_id":INTENT_ID,"charge_id":CHARGE_ID,"amount_cents":PRICE_CENTS,"livemode":True}
+        with patch("portal.server.verify_paid_session",return_value=receipt) as provider_verify:
+            status,result=self.call("/api/admin/verify",method="POST",token=self.secret,payload={"order_id":order,"session_id":SESSION_ID})
+            self.assertEqual(status,200)
+            self.assertTrue(result["verified"])
+            self.assertEqual(provider_verify.call_count,1)
+            status,_=self.call("/api/admin/authorize",method="POST",token=self.secret,payload={"order_id":order,"confirm":True})
+            self.assertEqual(status,200)
+            output=Path(self.server.db_path).parent / "review.csv"
+            output.write_bytes(b"lead_id,review_priority\ninternal-1,UNVERIFIED\n")
+            source_hash="a"*64
+            result_hash=hashlib.sha256(output.read_bytes()).hexdigest()
+            Path(str(output)+".manifest.json").write_text(json.dumps({"input_sha256":source_hash,"output_sha256":result_hash}))
+            with store.connect(self.server.db_path) as db:
+                store.mark_review_ready(db,order,source_hash,result_hash,output)
+            status,result=self.call("/api/admin/deliver",method="POST",token=self.secret,payload={"order_id":order,"reference":"buyer-ack-123","confirm_qa_and_delivery":True})
+            self.assertEqual(status,200)
+            self.assertTrue(result["delivery_recorded"])
+            self.assertFalse(result["external_message_sent"])
+            self.assertEqual(provider_verify.call_count,2)
+            with store.connect(self.server.db_path) as db:
+                self.assertEqual(store.get_order(db,order)["state"],"delivered")
+
+    def test_tampered_review_blocks_delivery(self):
+        body={"company":"Acme LLC","contact_name":"Buyer Test","contact_email":BUYER,"problem":"Follow-up is unclear","consent":True,"website":""}
+        order=self.call("/api/intake",method="POST",payload=body)[1]["order_id"]
+        output=Path(self.server.db_path).parent / "review.csv"
+        output.write_bytes(b"before")
+        good_hash=hashlib.sha256(output.read_bytes()).hexdigest()
+        with store.connect(self.server.db_path) as db:
+            store.mark_paid(db,order,{"session_id":SESSION_ID,"intent_id":INTENT_ID,"charge_id":CHARGE_ID})
+            store.mark_authorized(db,order)
+            store.mark_review_ready(db,order,"a"*64,good_hash,output)
+        output.write_bytes(b"tampered")
+        status,result=self.call("/api/admin/deliver",method="POST",token=self.secret,payload={"order_id":order,"reference":"buyer-ack-123","confirm_qa_and_delivery":True})
+        self.assertEqual(status,409)
+        self.assertEqual(result["error"],"operation_requirements_not_met")
+
     def test_public_bind_requires_explicit_flags(self):
         with patch.dict(os.environ, {"GARCAR_ALLOW_PUBLIC_BIND":"0","GARCAR_TLS_EDGE_CONFIRMED":"0"}):
             with self.assertRaises(ValueError):make_server(self.server.db_path,self.secret,"0.0.0.0",0)
