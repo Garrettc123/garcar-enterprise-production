@@ -111,3 +111,36 @@ both recurring execution and its resource costs.
 Regression tests: `tests/test_mission_autonomy.py`, plus the existing supervisor,
 worker, state-machine, and PostgreSQL16/18 CI jobs. The supervisor CLI import
 is covered by a dedicated regression test.
+
+## Isolated Railway two-role image (staging-only follow-up)
+
+The release image uses `python -m enterprise.mission_entrypoint` as its single
+CMD. `GARCAR_MISSION_SERVICE_ROLE` defaults to `api` for the existing private
+fulfillment service. For a separate `mission-advisory-worker` service, set
+`GARCAR_MISSION_SERVICE_ROLE=worker`; this selects the finite advisory runner,
+**not** a second HTTP listener. Unknown roles and incomplete worker settings
+exit with a generic error. No tokens, DSNs or submitted private evidence are
+emitted. The worker's Docker healthcheck indicates container liveness only;
+functional worker readiness depends on database verification, the tenant's
+suspension state, and a successful approved task receipt.
+
+The worker additionally requires the existing explicit PostgreSQL staging
+acknowledgment, `GARCAR_MISSION_AUTONOMY_MODE=bounded_advisory`, the exact
+`GARCAR_MISSION_WORKER_ACK=APPROVED_INTERNAL_ADVISORY_ONLY`, one configured
+`GARCAR_MISSION_TENANTS` value, a valid worker ID, and strict private volume
+input/output paths under `/private`. The worker will never create those source
+inputs automatically and does not resume a suspended tenant.
+
+`ENABLE_MISSION_POSTGRES=true` is a **Docker build argument**; Railway injects
+service variables as Docker ARGs declared in the Dockerfile. Use
+`RAILWAY_DOCKERFILE_PATH=Dockerfile.enterprise` on each service. A successful
+image build is not proof that `GARCAR_MISSION_PG_DSN` points to an authentic
+TLS-verified managed database, or that a real IdP or worker bearer was
+provisioned. The names `MISSION_BACKEND_DB_URL`, `IDENTITY_ISSUER` and
+`IDENTITY_JWKS_URL` are **not read** by this application's Mission Control.
+
+For cost-minimized staging, run one finite, explicitly approved worker cycle
+rather than treating this code as an unlimited service. Do not deploy a billable
+new database or service without a user-approved Railway compute usage limit and
+verified identity/TLS configuration. The lack of a public domain on a service
+must remain deliberate until ingress security is reviewed.
