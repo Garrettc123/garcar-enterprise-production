@@ -9,4 +9,6 @@ def test_enterprise_postgres_image_is_build_opt_in():
     assert 'requirements.mission-postgres.txt' in source
     assert 'if [ "$ENABLE_MISSION_POSTGRES" = "true" ]' in source
     assert 'elif [ "$ENABLE_MISSION_POSTGRES" != "false" ]' in source
-    assert 'CMD ["uvicorn", "enterprise.api:app"' in source
+    assert 'CMD ["python", "-m", "enterprise.mission_entrypoint"]' in source
+    from enterprise.mission_entrypoint import command
+    assert command({})[:2] == ["uvicorn", "enterprise.api:app"]

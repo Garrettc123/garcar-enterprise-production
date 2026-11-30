@@ -202,8 +202,10 @@ class ContainerContractTests(unittest.TestCase):
         self.assertIn("COPY --from=builder /opt/runtime /opt/runtime", runtime)
         self.assertNotIn("COPY tests/", runtime)
         self.assertNotIn("/opt/testenv", runtime)
-        self.assertIn("--no-proxy-headers", runtime)
-        self.assertIn("--no-access-log", runtime)
+        self.assertIn('CMD ["python", "-m", "enterprise.mission_entrypoint"]', runtime)
+        from enterprise.mission_entrypoint import command
+        self.assertIn("--no-proxy-headers", command({}))
+        self.assertIn("--no-access-log", command({}))
 
     def test_advisory_modules_and_gar530_guard_included(self):
         from pathlib import Path
