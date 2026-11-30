@@ -3,6 +3,7 @@
 Fails if a source file contains an outbound send/charge/dial pattern but never
 references ``approval_gate``. Also fails if an auto-merge workflow comes back.
 """
+import ast
 import re
 from pathlib import Path
 
@@ -35,17 +36,67 @@ def _files(exts):
             yield path
 
 
+
+def _verified_read_only_charge_adapter(path, source):
+    """Narrow exception for Stripe GET requests, never charge creation.
+
+    GAR-530 originally flagged every '/v1/charges' reference as a charge
+    mutation, including read-only reconciliation. Keep write detection for
+    other files and refuse this exception if the client adds a second HTTP
+    Request, an unsafe method, or any other matched send/charge pattern.
+    """
+    if path.relative_to(ROOT).as_posix() != "portal/stripe_live.py":
+        return False
+    matches = list(PY_PATTERNS.finditer(source))
+    if not matches or any(m.group(0).casefold() != "/v1/charges" for m in matches):
+        return False
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return False
+    calls = [node for node in ast.walk(tree) if isinstance(node, ast.Call)]
+    http_requests = []
+    for call in calls:
+        func = call.func
+        if isinstance(func, ast.Name) and func.id == "Request":
+            http_requests.append(call)
+        if isinstance(func, ast.Attribute) and func.attr.casefold() in (
+            "post", "put", "patch", "delete", "urlopen", "urlretrieve"
+        ):
+            return False
+    if len(http_requests) != 1:
+        return False
+    methods = [kw.value for kw in http_requests[0].keywords if kw.arg == "method"]
+    return (len(methods) == 1 and isinstance(methods[0], ast.Constant)
+            and methods[0].value == "GET")
+
+
 def _offenders(exts, pattern):
     bad = []
     for path in _files(exts):
         text = path.read_text(encoding="utf-8", errors="replace")
         if pattern.search(text) and "approval_gate" not in text:
+            if pattern is PY_PATTERNS and _verified_read_only_charge_adapter(path, text):
+                continue
             bad.append(f"{path.relative_to(ROOT)}: {pattern.search(text).group(0)}")
     return bad
 
 
 def test_python_send_charge_dial_sites_import_approval_gate():
     assert _offenders({".py"}, PY_PATTERNS) == []
+
+
+
+def test_stripe_read_only_exception_rejects_mutations():
+    path = ROOT / "portal" / "stripe_live.py"
+    source = path.read_text(encoding="utf-8")
+    assert _verified_read_only_charge_adapter(path, source)
+    assert not _verified_read_only_charge_adapter(
+        path, source.replace('method="GET"', 'method="POST"'))
+    assert not _verified_read_only_charge_adapter(
+        path, source + "\\nstripe.PaymentIntent.create(amount=1)\\n")
+    assert not _verified_read_only_charge_adapter(
+        path, source + "\\nRequest('https://api.stripe.com/v1/charges')\\n")
 
 
 def test_js_send_charge_dial_sites_reference_approval_gate():
