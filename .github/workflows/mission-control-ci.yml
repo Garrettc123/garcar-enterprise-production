@@ -69,6 +69,22 @@ jobs:
           docker run --rm --read-only --tmpfs /tmp:rw,noexec,nosuid,size=16m \
             --cap-drop ALL --security-opt no-new-privileges garcar-enterprise:security-ci \
             python -c "import os; from enterprise.mission_worker import advisory; import enterprise.api; assert os.geteuid() != 0; assert advisory('PREPARE_UNSENT_DRAFT', b'[]')['candidate_count'] == 0"
+      - name: Verify optional PostgreSQL worker image and fail-closed entrypoint
+        run: |
+          docker build --file Dockerfile.enterprise --build-arg ENABLE_MISSION_POSTGRES=true \
+            --tag garcar-enterprise:pg-worker-ci .
+          docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges \
+            garcar-enterprise:pg-worker-ci python -c \
+            "import os, psycopg_pool; from enterprise.mission_entrypoint import command; assert os.geteuid() != 0; assert command({})[:2] == ['uvicorn', 'enterprise.api:app']"
+          set +e
+          result=$(docker run --rm --read-only --cap-drop ALL \
+            --security-opt no-new-privileges \
+            -e GARCAR_MISSION_SERVICE_ROLE=worker \
+            garcar-enterprise:pg-worker-ci python -m enterprise.mission_entrypoint)
+          code=$?
+          set -e
+          test "$code" -eq 2
+          test "$result" = '{"status": "blocked", "reason": "service_role_configuration_invalid"}'
       - name: Verify health under locked-down runtime
         run: |
           cid=$(docker run -d --rm --read-only --tmpfs /tmp:rw,noexec,nosuid,size=16m \
