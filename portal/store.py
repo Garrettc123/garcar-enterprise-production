@@ -109,23 +109,22 @@ def mark_authorized(db, order_id):
 
 
 def mark_review_ready(db, order_id, source_sha256, result_sha256, output_path):
-    with db:
-        row = get_order(db, order_id)
-        if not row or row["state"] != "paid" or not row["authorized_at"]:
-            raise ValueError("payment_and_buyer_authorization_required")
-        db.execute("UPDATE orders SET state='review_ready',source_sha256=?,result_sha256=?,output_path=? WHERE order_id=?",
-                   (source_sha256,result_sha256,str(output_path),order_id))
+    cur = db.execute("UPDATE orders SET state='review_ready',source_sha256=?,result_sha256=?,output_path=? "
+                     "WHERE order_id=? AND state='paid' AND authorized_at IS NOT NULL AND authorized_at<>''",
+                     (source_sha256,result_sha256,str(output_path),order_id))
+    if cur.rowcount != 1:
+        raise ValueError("payment_and_buyer_authorization_required")
 
 
 def mark_delivered(db, order_id, reference):
-    with db:
-        row = get_order(db, order_id)
-        if not row or row["state"] != "review_ready" or not row["authorized_at"]:
-            raise ValueError("verified_review_required")
-        if not reference or len(reference)>160:
-            raise ValueError("delivery_reference_required")
-        db.execute("UPDATE orders SET state='delivered',qa_at=?,delivered_at=?,delivery_reference=? WHERE order_id=?",
-            (now(),now(),reference,order_id))
+    if not reference or len(reference)>160:
+        raise ValueError("delivery_reference_required")
+    timestamp = now()
+    cur = db.execute("UPDATE orders SET state='delivered',qa_at=?,delivered_at=?,delivery_reference=? "
+                     "WHERE order_id=? AND state='review_ready' AND authorized_at IS NOT NULL AND authorized_at<>''",
+                     (timestamp,timestamp,reference,order_id))
+    if cur.rowcount != 1:
+        raise ValueError("verified_review_required")
 
 
 def list_orders(db):
