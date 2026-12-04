@@ -26,7 +26,7 @@ BUYER="buyer@example.org"
 def provider(path,params=None):
     if path.endswith(SESSION_ID):return {"id":SESSION_ID,"livemode":True,"status":"complete","payment_status":"paid","mode":"payment","amount_total":49700,"currency":"usd","payment_link":PAYMENT_LINK_ID,"customer_details":{"email":BUYER},"payment_intent":INTENT_ID}
     if path.endswith(INTENT_ID):return {"id":INTENT_ID,"livemode":True,"status":"succeeded","amount_received":PRICE_CENTS,"currency":"usd","latest_charge":CHARGE_ID}
-    if path.endswith(CHARGE_ID):return {"id":CHARGE_ID,"payment_intent":INTENT_ID,"livemode":True,"paid":True,"captured":True,"status":"succeeded","amount":PRICE_CENTS,"currency":"usd","amount_refunded":0,"refunded":False,"disputed":False}
+    if path.endswith(CHARGE_ID):return {"id":CHARGE_ID,"payment_intent":INTENT_ID,"livemode":True,"paid":True,"captured":True,"status":"succeeded","amount":PRICE_CENTS,"amount_captured":PRICE_CENTS,"currency":"usd","amount_refunded":0,"refunded":False,"disputed":False}
     raise AssertionError(path)
 
 class PaymentContracts(unittest.TestCase):
@@ -91,6 +91,97 @@ class PaymentContracts(unittest.TestCase):
     def test_incomplete_pagination_fails_closed(self):
         def fake(path,params):return {"has_more":True,"data":[]}
         with self.assertRaises(PaymentNotVerified):live_charge_truth(fetch=fake)
+
+class StripeAccountingContracts(unittest.TestCase):
+    def charge(self, **updates):
+        result = provider('/v1/charges/' + CHARGE_ID)
+        result.update(updates)
+        return result
+
+    def truth(self, *charges):
+        return live_charge_truth(fetch=lambda path, params: {"data": list(charges), "has_more": False})
+
+    def verify_charge(self, charge):
+        return verify_paid_session(SESSION_ID, BUYER, fetch=lambda path, params: charge if path.endswith(CHARGE_ID) else provider(path, params))
+
+    def test_partial_capture_report_uses_actual_cents(self):
+        result = self.truth(self.charge(amount_captured=20000, amount_refunded=1500))
+        self.assertEqual(result["gross_captured_cents"], 20000)
+        self.assertEqual(result["refunds_cents"], 1500)
+        self.assertEqual(result["captured_less_refunds_cents"], 18500)
+
+    def test_full_capture_report(self):
+        result = self.truth(self.charge())
+        self.assertEqual(result["gross_captured_cents"], PRICE_CENTS)
+        self.assertEqual(result["captured_less_refunds_cents"], PRICE_CENTS)
+
+    def test_full_refund_of_partial_capture(self):
+        result = self.truth(self.charge(amount_captured=10000, amount_refunded=10000, refunded=True))
+        self.assertEqual(result["captured_less_refunds_cents"], 0)
+
+    def test_sums_multiple_captures(self):
+        result = self.truth(self.charge(), self.charge(id='ch_'+'d'*28, amount_captured=10000, amount_refunded=2000))
+        self.assertEqual(result["gross_captured_cents"], PRICE_CENTS+10000)
+        self.assertEqual(result["captured_less_refunds_cents"], PRICE_CENTS+8000)
+
+    def test_missing_amount_fields_fail_closed(self):
+        for field in ("amount", "amount_captured", "amount_refunded"):
+            with self.subTest(field=field):
+                charge = self.charge(); del charge[field]
+                with self.assertRaises(PaymentNotVerified): self.truth(charge)
+                with self.assertRaises(PaymentNotVerified): self.verify_charge(charge)
+
+    def test_non_integer_amounts_fail_closed(self):
+        for field in ("amount", "amount_captured", "amount_refunded"):
+            for invalid in (True, False, 100.0, "100", None, [], {}):
+                with self.subTest(field=field, invalid=invalid):
+                    charge = self.charge(**{field: invalid})
+                    with self.assertRaises(PaymentNotVerified): self.truth(charge)
+                    with self.assertRaises(PaymentNotVerified): self.verify_charge(charge)
+
+    def test_inconsistent_amount_bounds_fail_closed(self):
+        for changes in ({"amount":-1}, {"amount_captured":-1}, {"amount_refunded":-1}, {"amount_captured":PRICE_CENTS+1}, {"amount_captured":100, "amount_refunded":101}):
+            with self.subTest(changes=changes):
+                with self.assertRaises(PaymentNotVerified): self.truth(self.charge(**changes))
+                with self.assertRaises(PaymentNotVerified): self.verify_charge(self.charge(**changes))
+
+    def test_zero_successful_capture_rejected(self):
+        with self.assertRaises(PaymentNotVerified): self.truth(self.charge(amount_captured=0))
+
+    def test_partial_capture_cannot_authorize_fulfillment(self):
+        with self.assertRaises(PaymentNotVerified): self.verify_charge(self.charge(amount_captured=20000))
+
+    def test_full_capture_can_authorize_fulfillment(self):
+        self.assertEqual(self.verify_charge(self.charge())["amount_cents"], PRICE_CENTS)
+
+    def test_non_integer_checkout_and_intent_amounts_rejected(self):
+        for suffix, field in ((SESSION_ID,"amount_total"),(INTENT_ID,"amount_received")):
+            with self.subTest(field=field):
+                def fake(path, params):
+                    value=provider(path, params)
+                    if path.endswith(suffix): value[field]=float(PRICE_CENTS)
+                    return value
+                with self.assertRaises(PaymentNotVerified): verify_paid_session(SESSION_ID,BUYER,fetch=fake)
+
+    def test_invalid_keys_rejected_before_transport(self):
+        for key in ("", "sk_live_"+"x"*32, "rk_test_"+"x"*32, "sk_test_"+"x"*32, "rk_live_short", "rk_live_"+"x"*32+"\n", "rk_live_"+"x"*32+" ", "rk_live_"+"é"*32, "rk_live_"+"x"*513):
+            with self.subTest(kind=key[:8]), patch.dict(os.environ,{"GARCAR_STRIPE_READ_KEY":key}), patch("portal.stripe_live.build_opener") as opener:
+                with self.assertRaises(PaymentNotVerified): stripe_get("/v1/charges")
+                opener.assert_not_called()
+
+    def test_restricted_key_uses_get_only_no_redirects(self):
+        from portal.stripe_live import NoRedirects
+        with patch.dict(os.environ,{"GARCAR_STRIPE_READ_KEY":"rk_live_"+"x"*32}), patch("portal.stripe_live.build_opener") as opener:
+            response=opener.return_value.open.return_value.__enter__.return_value
+            response.read.return_value=b'{"data":[],"has_more":false}'
+            self.assertEqual(stripe_get("/v1/charges"), {"data":[],"has_more":False})
+            req=opener.return_value.open.call_args.args[0]
+            self.assertEqual(req.get_method(), "GET")
+            self.assertIsNone(req.data)
+            self.assertEqual(req.full_url,"https://api.stripe.com/v1/charges")
+            self.assertIsInstance(opener.call_args.args[0],NoRedirects)
+            with self.assertRaises(PaymentNotVerified): opener.call_args.args[0].redirect_request(None,None,302,"",{},"https://example.org")
+
 
 class StoreContracts(unittest.TestCase):
     def setUp(self):

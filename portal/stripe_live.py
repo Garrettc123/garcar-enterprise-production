@@ -28,7 +28,8 @@ class NoRedirects(HTTPRedirectHandler):
 
 def key_from_env():
     key = os.environ.get("GARCAR_STRIPE_READ_KEY", "")
-    if not (key.startswith("rk_live_") or key.startswith("sk_live_")) or len(key) < 20:
+    if (not key.startswith("rk_live_") or not 20 <= len(key) <= 512
+            or not key.isascii() or any(not 33 <= ord(c) <= 126 for c in key)):
         raise PaymentNotVerified("live_read_key_unconfigured")
     return key
 
@@ -63,6 +64,18 @@ def valid_id(value, prefix):
     return isinstance(value,str) and re.fullmatch(re.escape(prefix) + r"[A-Za-z0-9]{8,120}",value) is not None
 
 
+def charge_amounts(charge):
+    """Accept only explicit integer minor units and consistent capture/refund bounds."""
+    amount = charge.get("amount")
+    captured = charge.get("amount_captured")
+    refunded = charge.get("amount_refunded")
+    if any(type(value) is not int for value in (amount, captured, refunded)):
+        raise PaymentNotVerified("invalid_charge_amount")
+    if not 0 <= refunded <= captured <= amount:
+        raise PaymentNotVerified("invalid_charge_amount_bounds")
+    return amount, captured, refunded
+
+
 def verify_paid_session(session_id, buyer_email, fetch=None):
     if not valid_id(session_id,"cs_live_"):
         raise PaymentNotVerified("invalid_live_checkout_session")
@@ -74,7 +87,7 @@ def verify_paid_session(session_id, buyer_email, fetch=None):
                 session.get("status")=="complete",
                 session.get("payment_status")=="paid",
                 session.get("mode")=="payment",
-                session.get("amount_total")==PRICE_CENTS,
+                type(session.get("amount_total")) is int and session["amount_total"]==PRICE_CENTS,
                 session.get("currency")==CURRENCY,
                 session.get("payment_link")==PAYMENT_LINK_ID,
                 checkout_email == buyer_email and bool(buyer_email))):
@@ -85,18 +98,19 @@ def verify_paid_session(session_id, buyer_email, fetch=None):
     intent=stripe_get("/v1/payment_intents/"+pi,fetch=fetch)
     if not all((intent.get("id")==pi,intent.get("livemode") is True,
                 intent.get("status")=="succeeded",
-                intent.get("amount_received")==PRICE_CENTS,
+                type(intent.get("amount_received")) is int and intent["amount_received"]==PRICE_CENTS,
                 intent.get("currency")==CURRENCY)):
         raise PaymentNotVerified("payment_intent_not_succeeded")
     charge_id=intent.get("latest_charge")
     if not valid_id(charge_id,"ch_"):
         raise PaymentNotVerified("missing_captured_charge")
     charge=stripe_get("/v1/charges/"+charge_id,fetch=fetch)
+    amount, captured, refunded = charge_amounts(charge)
     if not all((charge.get("id")==charge_id,charge.get("payment_intent")==pi,
                 charge.get("livemode") is True,charge.get("paid") is True,
                 charge.get("captured") is True,charge.get("status")=="succeeded",
-                charge.get("amount")==PRICE_CENTS, charge.get("currency")==CURRENCY,
-                charge.get("amount_refunded")==0,charge.get("refunded") is False,
+                amount==PRICE_CENTS, captured==PRICE_CENTS, charge.get("currency")==CURRENCY,
+                refunded==0,charge.get("refunded") is False,
                 charge.get("disputed") is False)):
         raise PaymentNotVerified("charge_not_captured_or_reversed")
     return {"session_id":session_id,"intent_id":pi,"charge_id":charge_id,"amount_cents":PRICE_CENTS,"livemode":True}
@@ -145,11 +159,11 @@ def live_charge_truth(days=30, fetch=None):
             if row.get("currency") != "usd":continue
             count+=1
             if row.get("paid") is True and row.get("captured") is True and row.get("status")=="succeeded":
+                _, captured, refund = charge_amounts(row)
+                if captured == 0:
+                    raise PaymentNotVerified("invalid_successful_capture")
                 successful+=1
-                collected+=int(row.get("amount",0))
-                refund=int(row.get("amount_refunded",0))
-                if not 0<=refund<=int(row.get("amount",0)):
-                    raise PaymentNotVerified("invalid_refund_amount")
+                collected+=captured
                 refunded+=refund
             else: failed+=1
         if not body.get("has_more"):
