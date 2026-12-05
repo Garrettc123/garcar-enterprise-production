@@ -4,6 +4,10 @@ import argparse
 import hashlib
 import json
 import os
+import re
+import shutil
+import tempfile
+from contextlib import closing
 from pathlib import Path
 from datetime import datetime, timezone
 from . import store
@@ -16,6 +20,8 @@ def run_review(db_path, order_id, source, output_dir):
         from fulfillment.callback_review import review_csv
     except ImportError as exc:
         raise RuntimeError("Run from garcar-enterprise-production root; fulfillment.callback_review is required") from exc
+    if not isinstance(order_id, str) or not re.fullmatch(r"GC-[0-9A-F]{24}", order_id):
+        raise ValueError("invalid_order_id")
     out=Path(output_dir)
     if out.is_symlink():raise ValueError("output_directory_symlink_denied")
     out.mkdir(mode=0o700,parents=True,exist_ok=True)
@@ -25,19 +31,44 @@ def run_review(db_path, order_id, source, output_dir):
     if input_file.is_symlink():raise ValueError("source_symlink_denied")
     if os.name=="posix" and input_file.stat().st_mode & 0o077:
         raise ValueError("source_file_must_be_private_chmod_600")
-    output=out / (order_id + "-review.csv")
-    with store.connect(db_path) as db:
+    # Each attempt owns new private paths; a crash cannot occupy a retry's paths.
+    # Preserve uncertain-commit artifacts for operator reconciliation, never delete
+    # a report that might already be referenced by the order store.
+    with closing(store.connect(db_path)) as db:
         row=store.get_order(db,order_id)
         if not row or row["state"]!="paid" or not row["authorized_at"]:
             raise ValueError("verified_payment_and_authorization_required")
-        verify_paid_session(row["session_id"],row["contact_email"])
-        manifest=review_csv(input_file,output,datetime.now(timezone.utc))
-        # Recalculate bytes, not relying solely on producer's self-asserted hashes.
-        actual_input=hashlib.sha256(input_file.read_bytes()).hexdigest()
-        actual_output=hashlib.sha256(output.read_bytes()).hexdigest()
-        if manifest.get("input_sha256")!=actual_input or manifest.get("output_sha256")!=actual_output:
-            raise ValueError("review_manifest_checksum_mismatch")
-        store.mark_review_ready(db,order_id,actual_input,actual_output,output)
+        receipt=verify_paid_session(row["session_id"],row["contact_email"])
+        if any(receipt.get(key)!=row[key] for key in ("session_id","intent_id","charge_id")):
+            raise ValueError("verified_payment_binding_mismatch")
+        attempt=Path(tempfile.mkdtemp(prefix=order_id+"-",dir=out.resolve()))
+        output=attempt / (order_id+"-review.csv")
+        manifest_path=Path(str(output)+".manifest.json")
+        commit_attempted=False
+        try:
+            manifest=review_csv(input_file,output,datetime.now(timezone.utc))
+            actual_input=hashlib.sha256(input_file.read_bytes()).hexdigest()
+            actual_output=hashlib.sha256(output.read_bytes()).hexdigest()
+            if (manifest.get("input_sha256")!=actual_input
+                    or manifest.get("output_sha256")!=actual_output
+                    or json.loads(manifest_path.read_text(encoding="utf-8"))!=manifest):
+                raise ValueError("review_manifest_checksum_mismatch")
+            # Flush both completed artifacts and their directory entries before
+            # publishing the reference via the existing atomic state transition.
+            for artifact in (output,manifest_path):
+                with artifact.open("rb") as stream:
+                    os.fsync(stream.fileno())
+            if os.name=="posix":
+                for directory in (attempt,attempt.parent):
+                    fd=os.open(directory,os.O_RDONLY|os.O_DIRECTORY)
+                    try:os.fsync(fd)
+                    finally:os.close(fd)
+            commit_attempted=True
+            store.mark_review_ready(db,order_id,actual_input,actual_output,output)
+        except BaseException:
+            if not commit_attempted:
+                shutil.rmtree(attempt,ignore_errors=True)
+            raise
     return {"order_id":order_id,"state":"review_ready","review_path":str(output),"manifest_path":str(output)+".manifest.json","rows":manifest["output_row_count"],"automated_delivery":False}
 
 
