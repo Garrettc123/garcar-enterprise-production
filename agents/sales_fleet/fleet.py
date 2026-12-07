@@ -114,6 +114,54 @@ def build_outreach(lead: Lead, sku_key: str | None = None) -> OutreachPacket:
     )
 
 
+def _compliant_delivery_body(packet: OutreachPacket) -> tuple[str | None, str | None]:
+    """Validate a separately configured business footer at the final send boundary.
+
+    This is a local input gate, not proof of mailing-address legitimacy or of
+    operational unsubscribe handling. A real owner review remains mandatory.
+    """
+    from urllib.parse import urlsplit
+
+    subject = packet.subject.strip().upper()
+    if subject.startswith(("[REVIEW", "[DO NOT SEND", "DRAFT:")):
+        return "email_review_only_subject", None
+    body = packet.body.casefold()
+    if any(placeholder in body for placeholder in (
+        "[insert valid business postal mailing address",
+        "[your_business_address]", "[unsubscribe_link]",
+        "[recipient_email]", "[specific_use_case]",
+    )):
+        return "email_unresolved_placeholder", None
+
+    address = os.getenv("FLEET_MAILING_ADDRESS", "").strip()
+    if (
+        len(address) < 12 or "[" in address or "]" in address
+        or "\r" in address or "\n" in address
+        or not any(char.isdigit() for char in address)
+    ):
+        return "email_business_address_required", None
+
+    url = os.getenv("FLEET_UNSUBSCRIBE_URL", "").strip()
+    try:
+        parsed = urlsplit(url)
+    except ValueError:
+        return "email_unsubscribe_url_required", None
+    if (
+        parsed.scheme != "https" or not parsed.hostname
+        or parsed.username is not None or parsed.password is not None
+        or any(c.isspace() for c in url)
+        or "[" in url or "]" in url
+    ):
+        return "email_unsubscribe_url_required", None
+
+    return None, (
+        packet.body.rstrip()
+        + "\n\nGarcar Enterprise LLC\n"
+        + address
+        + "\nOpt out of commercial emails: " + url
+    )
+
+
 def send_email(packet: OutreachPacket) -> OutreachPacket:
     """Send via Resend when key present and not dry-run. Else leave as ready."""
     # Fail before the approval gate or any network call for bounced, suppressed,
@@ -142,6 +190,13 @@ def send_email(packet: OutreachPacket) -> OutreachPacket:
         packet.sent = False
         packet.send_error = "dry_run"
         return packet
+    # Refuse unconfigured, incomplete, or review-only commercial content
+    # before touching the approval store or the Resend network.
+    reason, delivery_body = _compliant_delivery_body(packet)
+    if reason is not None:
+        packet.sent = False
+        packet.send_error = reason
+        return packet
     if not config.RESEND_API_KEY:
         packet.send_error = "resend_not_configured"
         return packet
@@ -159,7 +214,7 @@ def send_email(packet: OutreachPacket) -> OutreachPacket:
                 "from": config.EMAIL_FROM,
                 "to": [packet.lead.email],
                 "subject": packet.subject,
-                "text": packet.body,
+                "text": delivery_body,
             }
         ).encode("utf-8")
         req = urllib.request.Request(
