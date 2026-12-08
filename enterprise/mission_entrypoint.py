@@ -103,7 +103,8 @@ def main() -> int:
     try:
         argv = command(os.environ)
     except (InvalidEntrypoint, TypeError, ValueError):
-        print(json.dumps({"status": "blocked", "reason": "service_role_configuration_invalid"}))
+        print(json.dumps({"status": "blocked", "reason": "service_role_configuration_invalid",
+                          "message": "mission entrypoint blocked: service_role_configuration_invalid"}))
         return 2
     os.execvp(argv[0], argv)
     return 0  # pragma: no cover - exec replaces this process
