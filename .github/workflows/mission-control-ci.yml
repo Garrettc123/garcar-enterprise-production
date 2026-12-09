@@ -84,7 +84,7 @@ jobs:
           code=$?
           set -e
           test "$code" -eq 2
-          test "$result" = '{"status": "blocked", "reason": "service_role_configuration_invalid"}'
+          test "$result" = '{"status": "blocked", "reason": "service_role_configuration_invalid", "message": "mission entrypoint blocked: service_role_configuration_invalid"}'
       - name: Verify health under locked-down runtime
         run: |
           cid=$(docker run -d --rm --read-only --tmpfs /tmp:rw,noexec,nosuid,size=16m \

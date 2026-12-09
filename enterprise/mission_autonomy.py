@@ -100,7 +100,8 @@ def main() -> int:
     parser.add_argument("--ack", required=True)
     args = parser.parse_args()
     if args.ack != ACK:
-        print(json.dumps({"status": "blocked", "reason": "explicit_internal_advisory_ack_required"}))
+        print(json.dumps({"status": "blocked", "reason": "explicit_internal_advisory_ack_required",
+                          "message": "mission worker blocked: explicit_internal_advisory_ack_required"}))
         return 2
     try:
         with cli_control(args.db) as control:
@@ -110,12 +111,18 @@ def main() -> int:
                                  limit=args.limit)
     except (MissionError, OSError, ValueError):
         # Never log paths, tokens, buyer evidence or connection-string errors.
-        print(json.dumps({"status": "blocked", "reason": "mission_autonomy_preflight_or_execution_failed"}))
+        print(json.dumps({"status": "blocked", "reason": "mission_autonomy_preflight_or_execution_failed",
+                          "message": "mission worker blocked: mission_autonomy_preflight_or_execution_failed"}))
         return 1
     except KeyboardInterrupt:
-        print(json.dumps({"status": "stopped_for_review", "reason": "operator_interrupted"}))
+        print(json.dumps({"status": "stopped_for_review", "reason": "operator_interrupted",
+                          "message": "mission worker stopped_for_review: operator_interrupted"}))
         return 130
-    print(json.dumps(result, sort_keys=True))
+    # "message" is what Railway displays; status and halt_reason are fixed codes.
+    summary = f"mission worker {result['status']}"
+    if result.get("halt_reason"):
+        summary += f": {result['halt_reason']}"
+    print(json.dumps({**result, "message": summary}, sort_keys=True))
     return 0 if result["status"] == "bounded_advisory_only" else 1
 
 
