@@ -111,3 +111,19 @@ class NurtureStep(Base):
 
     lead = relationship("Lead", back_populates="nurture_steps")
     template = relationship("EmailTemplate")
+
+
+class ResearchRun(Base):
+    """One Parallel call whose result we keep: lead enrichment, fit decision, property brief, monitor event."""
+    __tablename__ = "research_runs"
+
+    id = Column(Integer, primary_key=True, index=True)
+    kind = Column(String(50), nullable=False, index=True)  # lead_enrichment | lead_fit | property_brief | monitor_event
+    external_id = Column(String(120), unique=True, index=True, nullable=True)  # Parallel run_id / decision_id / event id
+    lead_id = Column(Integer, ForeignKey("leads.id"), nullable=True, index=True)
+    status = Column(String(30), default="queued")  # queued | running | completed | failed
+    processor = Column(String(30), nullable=True)
+    result_json = Column(Text, nullable=True)  # normalized output incl. per-field citations (basis)
+    error = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=_utcnow)
+    updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow)

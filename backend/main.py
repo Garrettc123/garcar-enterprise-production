@@ -82,6 +82,12 @@ except Exception as e:
     logger.warning(f"Agent API not mounted: {e}")
 
 try:
+    from research import router as research_router
+    app.include_router(research_router)
+except Exception as e:
+    logger.warning(f"Parallel research API not mounted: {e}")
+
+try:
     from autonomy.revenue_autopilot import router as autopilot_router
     app.include_router(autopilot_router)
 except Exception as e:
@@ -101,6 +107,7 @@ def root():
             "money_flow": "/api/money-flow",
             "agents": "/api/agents",
             "autopilot": "/api/autopilot",
+            "research": "/api/research",
         },
     }
 
@@ -117,6 +124,7 @@ def health():
         "status": "healthy",
         "time": datetime.now(timezone.utc).isoformat(),
         "stripe": "configured" if os.getenv("STRIPE_SECRET_KEY") else "not configured",
+        "parallel": "configured" if os.getenv("PARALLEL_API_KEY") else "not configured",
         "agents": {"running": agent_status.get("running", False), "cycles": agent_status.get("total_cycles", 0)},
     }
 

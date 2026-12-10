@@ -24,7 +24,17 @@ def _wire(db:Session):
     runtime.engine.db_session_factory=lambda:db
     adapters=RevenueAdapters(runtime.engine)
     for name,fn in adapters.registry().items(): _engine.register_tool(name,fn)
+    _wire_web_research()
     return runtime
+
+def _wire_web_research():
+    """search_web / read_pages / web_answer via Parallel, only when a key is configured."""
+    import os
+    if not os.getenv("PARALLEL_API_KEY"): return
+    try:
+        from .web_research import register_web_research_tools
+        register_web_research_tools(_engine)
+    except Exception: pass
 
 @router.get("/status")
 def agent_status(db:Session=Depends(get_db)):
