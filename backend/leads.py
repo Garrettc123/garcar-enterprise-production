@@ -1,6 +1,6 @@
 """Lead capture and nurture system."""
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from sqlalchemy.orm import Session
 from pydantic import BaseModel, EmailStr, Field
 from typing import Optional
@@ -70,7 +70,7 @@ def _merge_notes(existing: Optional[str], incoming: Optional[str]) -> Optional[s
 
 
 @router.post("/capture", response_model=LeadResponse)
-def capture_lead(req: LeadCaptureRequest, db: Session = Depends(get_db)):
+def capture_lead(req: LeadCaptureRequest, background: BackgroundTasks, db: Session = Depends(get_db)):
     """Public endpoint — captures a lead from landing page or API."""
     enrichment = _enrichment_block(req)
     existing = db.query(Lead).filter(Lead.email == req.email).first()
@@ -109,6 +109,14 @@ def capture_lead(req: LeadCaptureRequest, db: Session = Depends(get_db)):
         logger.info(f"Lead {lead.email} auto-enrolled in welcome_drip")
     except Exception as e:
         logger.error(f"Failed to auto-enroll lead in nurture: {e}")
+
+    # Parallel web research: fit score + public-profile enrichment (~$0.011, budget-capped)
+    try:
+        from research import schedule_lead_enrichment
+        if schedule_lead_enrichment(background, lead.id):
+            logger.info(f"Lead {lead.id} queued for Parallel enrichment")
+    except Exception as e:
+        logger.warning(f"Parallel enrichment unavailable: {e}")
 
     return lead
 
