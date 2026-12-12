@@ -2,10 +2,12 @@
 
 **Buyer:** real-estate team leads  
 **Product:** backup rules around the CRM they already use so new leads get called  
-**Price:** $2,500 one time, three business days  
-**Fallback:** $497 lead-export review, credited to the $2,500
+**Implementation:** $2,500 one time, subject to written scope and acceptance criteria  
+**Entry review:** $497 for one buyer-authorized lead export (1–50 records); installation credit only if expressly included in the written agreement
 
-**LLA-47 wedge (trades):** $47 lead-loss map — link inactive as of 2026-11-04 (Stripe reports "no longer active"); recreate in Stripe before promoting. Live trades offer: $299 audit — https://buy.stripe.com/14A5kD3IF9Sqdrd05l43S2l
+**Active lead-recovery offer policy (verified 2026-11-30):** The primary entry offer is a **$497 buyer-owned lead-export review** (1–50 records), followed only if appropriate by a **$2,500 total Callback Clock installation** after written scope, compatibility review, and an expressly agreed credit for an eligible paid review. The historical **$47 Lead Loss Audit is retired**; never recreate or pitch that checkout. The separate **$299 AI Automation Audit** is an active general-workflow offer, **not** the default lead-recovery product. Do not conflate the two. No published link is evidence of a successful payment.
+
+**Verified Stripe checkout (live account, 2026-11-30):** $497, one-time, SKU `MLS-497`, active Payment Link `plink_1UEcv4FKGbk21LK57hRic0dR` at https://buy.stripe.com/8x2eVddjf0hQ86Tf0f43S2h. This establishes checkout configuration only; successful collection, customer ownership, payment capture, delivery authorization and fulfillment require separate independent evidence. Use an agreed secure intake method for buyer-owned lead records; do not solicit raw lists through public pages or regular email.
 
 Page: https://garrettc123.github.io/  
 One-pager to send after a call: https://garrettc123.github.io/overview.html  
@@ -14,17 +16,17 @@ Call script: `CASH_COMMAND.md`
 Do not sell MARS, AI, or automation on the phone.
 Sell: new leads get called back before they go somewhere else.
 
-Payment link is sent after they give an email and say start. There is no $2,500 button on the page until that Stripe link exists.
+Use the verified $497 link only for the scoped review when a buyer elects to purchase. The $2,500 installation is **scope-first**, with written deliverables and compatible systems confirmed before payment. Do not infer automatic fulfillment or credit from checkout alone.
 
-Canonical checkout webhook (for any live Payment Link that does fire): `https://garcar-payments.garrettc123.workers.dev/stripe-webhook`
+Documented Stripe webhook target (end-to-end production delivery **not verified by this README**): `https://garcar-payments.garrettc123.workers.dev/stripe-webhook`
 
 ## Recovery Status (2026-10-24)
 
 Company domain `garcar.io` is unregistered (NXDOMAIN). All operational and customer contact is routed exclusively to the verified inbox `gwc2780@gmail.com`.
 
-Active revenue path is the $497 review → $2,500 install only. All other offers, case-study claims, and unproven feeds are on hold until a source-backed sample and one completed delivery exist.
+The primary lead-recovery path is the $497 review → scope-qualified $2,500 installation. A separate $299 general automation audit exists; do not treat its active checkout as verified delivery capability. All case-study claims and unproven feeds remain on hold until source-backed results and delivery evidence exist.
 
-Stripe account has a negative balance; payout method verification is pending. Automation gates that stop on historical test-card attempts must be scoped to current health checks only.
+As of 2026-11-30, the live Stripe account had a negative available balance and no successful charges in a direct read. Payout verification and readiness require their own current checks. Historical failed test-card attempts do not establish a new customer payment or current checkout failure.
 
 ## Founder
 
