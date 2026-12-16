@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -114,6 +115,22 @@ def build_outreach(lead: Lead, sku_key: str | None = None) -> OutreachPacket:
     )
 
 
+# Drafting tools mark unfinished copy with bracketed notes or template tags.
+# Any of these anywhere in a subject or body means it is not ready to send.
+# Kept in step with governance/outreach_compliance.py in systems-master-hub (GAR-582).
+_PLACEHOLDER_TAG = re.compile(
+    r"\[\s*(?:review|do\s+not\s+send|(?:insert|todo|tbd|tbc|placeholder|fill\s*in)\b)[^\]]*\]",
+    re.IGNORECASE,
+)
+# No word boundary after "review", so "[REVIEWED ...]" is blocked too.
+_REVIEW_TAG = re.compile(r"\[\s*(?:review|do\s+not\s+send)[^\]]*\]", re.IGNORECASE)
+
+
+def _has_placeholder(text: str) -> bool:
+    """Return whether text still holds a bracketed placeholder or template tag."""
+    return bool(_PLACEHOLDER_TAG.search(text)) or "{{" in text or "}}" in text
+
+
 def _compliant_delivery_body(packet: OutreachPacket) -> tuple[str | None, str | None]:
     """Validate a separately configured business footer at the final send boundary.
 
@@ -122,11 +139,13 @@ def _compliant_delivery_body(packet: OutreachPacket) -> tuple[str | None, str | 
     """
     from urllib.parse import urlsplit
 
+    if not isinstance(packet.subject, str) or not isinstance(packet.body, str):
+        return "email_unresolved_placeholder", None
     subject = packet.subject.strip().upper()
-    if subject.startswith(("[REVIEW", "[DO NOT SEND", "DRAFT:")):
+    if subject.startswith(("[REVIEW", "[DO NOT SEND", "DRAFT:")) or _REVIEW_TAG.search(packet.subject):
         return "email_review_only_subject", None
     body = packet.body.casefold()
-    if any(placeholder in body for placeholder in (
+    if _has_placeholder(packet.subject) or _has_placeholder(packet.body) or any(placeholder in body for placeholder in (
         "[insert valid business postal mailing address",
         "[your_business_address]", "[unsubscribe_link]",
         "[recipient_email]", "[specific_use_case]",
