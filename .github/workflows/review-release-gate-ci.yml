@@ -1,0 +1,26 @@
+name: Independent callback review release gate
+on:
+  pull_request:
+    paths:
+      - 'fulfillment/review_release_gate.py'
+      - 'fulfillment/callback_review.py'
+      - 'fulfillment/REVIEW_RELEASE_GATE.md'
+      - 'tests/test_review_release_gate.py'
+      - '.github/workflows/review-release-gate-ci.yml'
+permissions:
+  contents: read
+jobs:
+  offline-integrity:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Compile the offline gate
+        run: python -m compileall -q fulfillment/callback_review.py fulfillment/review_release_gate.py tests/test_review_release_gate.py
+      - name: Verify classification and audit integrity
+        run: python -m unittest discover -s tests -p test_review_release_gate.py -v
