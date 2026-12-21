@@ -113,6 +113,21 @@ def test_unsafe_settings_fail_closed(tmp_path, overrides, reason):
         plan(env(tmp_path, **overrides))
 
 
+@pytest.mark.parametrize("source,reason", [
+    ("postgresql://u:p@db.internal:5433/railway?sslmode=require", "source_and_target_must_be_same_port"),
+    ("postgresql://u:p@db.internal/railway?sslmode=require&hostaddr=192.0.2.1", "ca_endpoint_indirection_not_allowed"),
+    ("postgresql://u:p@db.internal/railway?sslmode=require&service=alternate", "ca_endpoint_indirection_not_allowed"),
+])
+def test_source_endpoint_mismatch_blocks(tmp_path, source, reason):
+    with pytest.raises(CaBootstrapError, match=reason):
+        plan(env(tmp_path, GARCAR_MISSION_PG_CA_SOURCE_DSN=source))
+
+
+def test_default_port_matches_explicit_postgres_port(tmp_path):
+    source = "postgresql://u:p@db.internal/railway?sslmode=require"
+    assert plan(env(tmp_path, GARCAR_MISSION_PG_CA_SOURCE_DSN=source))[1] == source
+
+
 def test_main_blocks_with_a_visible_message_and_never_execs(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(mission_pg_ca.os, "environ", env(tmp_path, GARCAR_MISSION_PG_CA_SHA256=""))
     monkeypatch.setattr(mission_pg_ca.os, "execvp", lambda *a: pytest.fail("must not exec"))
