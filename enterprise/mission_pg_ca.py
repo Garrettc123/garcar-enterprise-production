@@ -85,6 +85,16 @@ def plan(env: Mapping[str, str]) -> tuple[str, str, Path]:
     for key in ("host", "dbname"):
         if not t.get(key) or t.get(key) != s.get(key):
             raise CaBootstrapError("source_and_target_must_be_same_database")
+    # Bind the same single TCP endpoint, not just the same hostname.
+    # Reject libpq endpoint indirection and multi-host fallback.
+    for parsed in (t, s):
+        if parsed.get("hostaddr") or parsed.get("service") or "," in parsed["host"]:
+            raise CaBootstrapError("ca_endpoint_indirection_not_allowed")
+        port = parsed.get("port") or "5432"
+        if not re.fullmatch(r"[0-9]{1,5}", port) or not 1 <= int(port) <= 65535:
+            raise CaBootstrapError("ca_endpoint_port_invalid")
+    if int(t.get("port") or "5432") != int(s.get("port") or "5432"):
+        raise CaBootstrapError("source_and_target_must_be_same_port")
     out = Path(t["sslrootcert"])
     if not out.is_absolute() or ".." in out.parts:
         raise CaBootstrapError("sslrootcert_must_be_absolute")
