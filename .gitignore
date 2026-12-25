@@ -12,3 +12,4 @@ venv/
 .venv-*/
 *.sqlite3
 *.db
+*.egg-info/

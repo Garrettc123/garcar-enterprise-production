@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 
 from .mission_control import MissionControl, MissionDenied, MissionError
+from .mission_backend import cli_control
 from .mission_worker import run_once
 
 
