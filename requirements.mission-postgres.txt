@@ -1,0 +1,2 @@
+# Only install for deliberate PostgreSQL staging and ephemeral GitHub CI.
+psycopg_pool==3.2.7

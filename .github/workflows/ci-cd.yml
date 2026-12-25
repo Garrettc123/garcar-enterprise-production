@@ -25,6 +25,8 @@ jobs:
         run: pip install -r backend/requirements.txt
       - name: Install root test dependencies
         run: pip install -r requirements.txt
+      - name: Install enterprise identity and fulfillment dependencies
+        run: pip install -r requirements.enterprise.txt -r requirements.enterprise.test.txt
       - run: pytest -q
       - run: python -m compileall -q src tests
   dependency-audit:
@@ -36,6 +38,7 @@ jobs:
           python-version: "3.12"
       - run: pip install pip-audit
       - run: pip-audit -r requirements.txt
+      - run: pip-audit -r requirements.enterprise.txt
   terraform-validate:
     runs-on: ubuntu-latest
     steps:

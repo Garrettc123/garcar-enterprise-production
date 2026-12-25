@@ -1,10 +1,18 @@
-"""Read operator-supplied lead records and optional Apollo account research."""
+"""Lead source for the Sales Fleet.
+
+Uses:
+1. Optional Apollo when APOLLO_API_KEY is set
+2. Optional env FLEET_LEAD_JSON for operator-provided leads
+
+No sample or fabricated leads are injected when data sources are empty.
+Draft eligibility requires a company, usable email, verified email status,
+source id, and a documented consent basis.
+"""
 from __future__ import annotations
 
 import json
 import os
 import re
-import urllib.error
 import urllib.request
 from dataclasses import asdict, dataclass
 from typing import Optional
@@ -112,6 +120,7 @@ def source_leads(limit: int | None = None) -> list[Lead]:
         return []
     unique = []
     seen = set()
+
     def collect(records):
         for lead in records:
             identity = lead.email or lead.source_id or lead.contact_name.casefold()

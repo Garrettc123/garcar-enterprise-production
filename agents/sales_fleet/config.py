@@ -3,27 +3,26 @@ from __future__ import annotations
 
 import os
 
-# Live commercial surface (reconcile with operator if prices change this hour)
-STOREFRONT = os.getenv("GARCAR_STOREFRONT", "https://garcar-customer-acquisition-production.up.railway.app/")
-SKU_497 = os.getenv(
-    "GARCAR_SKU_497",
-    "https://buy.stripe.com/8x2eVddjf0hQ86Tf0f43S2h",
-)  # Mark the leads that sat
-SKU_2500 = os.getenv(
-    "GARCAR_SKU_2500",
-    "https://buy.stripe.com/6oUaEX4MJ0hQevhf0f43S2i",
-)  # Lead backup — callback clock
+from .revenue_policy import OFFERS
 
-# Payments control plane (webhook fixed 2026-09-19)
+# Live commercial surface. Payment links are the version-controlled Stripe
+# allowlist (read back 2026-11-29). Do not silently substitute environment
+# overrides or retired checkout URLs, including the obsolete $47 product.
+STOREFRONT = os.getenv(
+    "GARCAR_STOREFRONT",
+    "https://garcar-customer-acquisition-production.up.railway.app/",
+)
+SKU_497 = OFFERS["497"].payment_url
+SKU_2500 = OFFERS["2500"].payment_url
+
 PAYMENTS_BASE = os.getenv(
     "GARCAR_PAYMENTS_URL",
     "https://garcar-emergency-payments-production.up.railway.app",
 )
-
-DEFAULT_SKU = os.getenv("GARCAR_DEFAULT_SKU", "497")  # 497 | 2500
+DEFAULT_SKU = os.getenv("GARCAR_DEFAULT_SKU", "497")
 SKU_MAP = {
-    "497": {"url": SKU_497, "label": "Lead Export Review", "price": 497},
-    "2500": {"url": SKU_2500, "label": "Lead Backup Callback Clock", "price": 2500},
+    key: {"url": offer.payment_url, "label": offer.name, "price": offer.price_usd}
+    for key, offer in OFFERS.items()
 }
 
 # ICP: Texas trades (HVAC / roofing / plumbing / GC)
@@ -55,11 +54,3 @@ RESEND_API_KEY = os.getenv("RESEND_API_KEY", "")
 APPROVAL_ID = os.getenv("FLEET_APPROVAL_ID", "")
 EMAIL_FROM = os.getenv("EMAIL_FROM", "Garrett at Garcar <gwc2780@gmail.com>")
 LEDGER_PATH = os.getenv("FLEET_LEDGER_PATH", "agents/sales_fleet/fleet_ledger.json")
-
-# The implementation requires scoping before checkout.
-OUTREACH_TEMPLATE = """Hello {first_name},
-
-I can review one recent lead export and return a callback list with the reason for each priority. The review is ${price}. Details: {sku_url}
-
-Garrett Carrol
-Garcar Enterprise"""

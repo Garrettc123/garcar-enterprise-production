@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import os
+import re
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -11,6 +13,8 @@ from approval_gate import ApprovalRequired, require_approval  # GAR-530
 
 from . import config
 from .leads import Lead, source_leads
+from .suppression import suppression_reason
+from .revenue_policy import candidate_hold, require_offer
 
 
 @dataclass
@@ -46,6 +50,8 @@ class FleetRunResult:
 
 def score_lead(lead: Lead) -> float:
     """Deterministic ICP score — no LLM required for the skeleton."""
+    if not lead.company or not lead.title or not lead.vertical or not lead.email:
+        return 0.0
     score = 40.0
     title = (lead.title or "").lower()
     for t in ("owner", "president", "ceo", "founder", "principal"):
@@ -78,36 +84,142 @@ def score_lead(lead: Lead) -> float:
 
 
 def build_outreach(lead: Lead, sku_key: str | None = None) -> OutreachPacket:
-    sku_key = sku_key or config.DEFAULT_SKU
+    sku_key = sku_key if sku_key is not None else config.DEFAULT_SKU
+    require_offer(sku_key)
     sku = config.SKU_MAP[sku_key]
     first = (lead.contact_name or "there").split()[0]
-    body = config.OUTREACH_TEMPLATE.format(
-        first_name=first,
-        vertical=lead.vertical,
-        price=sku["price"],
-        sku_url=sku["url"],
-    )
-    subject = f"{lead.company} — {sku['label']} (${sku['price']})"
-    if sku_key == "2500":
-        body = f"Hello {first},\n\nI can scope a callback timer and backup owner for your CRM. The one-time installation is ${sku['price']}. Which CRM would it need to support?\n\nGarrett Carrol"
-
+    # A first contact invites buyer discovery, not immediate checkout.
+    # $2,500 installation requires a separately approved written scope.
+    # Cold copy must not embed a checkout URL or an unproven result.
+    if sku_key == "497":
+        body = (
+            f"Hi {first} — I review up to 50 rows from a company's own lead "
+            f"follow-up export and return an evidence-based callback sheet. "
+            f"The fixed review is $497; no CRM migration is needed. "
+            f"Would the intake requirements be useful?\n\n— Garrett"
+        )
+        subject = f"{lead.company} — Lead Follow-Up Review"
+    else:
+        body = (
+            f"Hi {first} — following our scope discussion, I can prepare a "
+            f"written plan for the Callback Clock installation. "
+            f"The standard fixed installation offer is $2,500, subject "
+            f"to the approved scope.\n\n— Garrett"
+        )
+        subject = f"{lead.company} — Callback Clock scope"
     return OutreachPacket(
         lead=lead,
         subject=subject,
         body=body,
         sku_key=sku_key,
-        sku_url=sku["url"] if sku_key == "497" else "",
+        sku_url=sku["url"],
         price=sku["price"],
+    )
+
+
+# Drafting tools mark unfinished copy with bracketed notes or template tags.
+# Any of these anywhere in a subject or body means it is not ready to send.
+# Kept in step with governance/outreach_compliance.py in systems-master-hub (GAR-582).
+_PLACEHOLDER_TAG = re.compile(
+    r"\[\s*(?:review|do\s+not\s+send|(?:insert|todo|tbd|tbc|placeholder|fill\s*in)\b)[^\]]*\]",
+    re.IGNORECASE,
+)
+# No word boundary after "review", so "[REVIEWED ...]" is blocked too.
+_REVIEW_TAG = re.compile(r"\[\s*(?:review|do\s+not\s+send)[^\]]*\]", re.IGNORECASE)
+
+
+def _has_placeholder(text: str) -> bool:
+    """Return whether text still holds a bracketed placeholder or template tag."""
+    return bool(_PLACEHOLDER_TAG.search(text)) or "{{" in text or "}}" in text
+
+
+def _compliant_delivery_body(packet: OutreachPacket) -> tuple[str | None, str | None]:
+    """Validate a separately configured business footer at the final send boundary.
+
+    This is a local input gate, not proof of mailing-address legitimacy or of
+    operational unsubscribe handling. A real owner review remains mandatory.
+    """
+    from urllib.parse import urlsplit
+
+    if not isinstance(packet.subject, str) or not isinstance(packet.body, str):
+        return "email_unresolved_placeholder", None
+    subject = packet.subject.strip().upper()
+    if subject.startswith(("[REVIEW", "[DO NOT SEND", "DRAFT:")) or _REVIEW_TAG.search(packet.subject):
+        return "email_review_only_subject", None
+    body = packet.body.casefold()
+    if _has_placeholder(packet.subject) or _has_placeholder(packet.body) or any(placeholder in body for placeholder in (
+        "[insert valid business postal mailing address",
+        "[your_business_address]", "[unsubscribe_link]",
+        "[recipient_email]", "[specific_use_case]",
+    )):
+        return "email_unresolved_placeholder", None
+
+    address = os.getenv("FLEET_MAILING_ADDRESS", "").strip()
+    if (
+        len(address) < 12 or "[" in address or "]" in address
+        or "\r" in address or "\n" in address
+        or not any(char.isdigit() for char in address)
+    ):
+        return "email_business_address_required", None
+
+    url = os.getenv("FLEET_UNSUBSCRIBE_URL", "").strip()
+    try:
+        parsed = urlsplit(url)
+    except ValueError:
+        return "email_unsubscribe_url_required", None
+    if (
+        parsed.scheme != "https" or not parsed.hostname
+        or parsed.username is not None or parsed.password is not None
+        or any(c.isspace() for c in url)
+        or "[" in url or "]" in url
+    ):
+        return "email_unsubscribe_url_required", None
+
+    return None, (
+        packet.body.rstrip()
+        + "\n\nGarcar Enterprise LLC\n"
+        + address
+        + "\nOpt out of commercial emails: " + url
     )
 
 
 def send_email(packet: OutreachPacket, dry_run: bool | None = None) -> OutreachPacket:
     """Send via Resend when key present and not dry-run. Else leave as ready."""
-    if (config.DRY_RUN if dry_run is None else dry_run):
+    # Fail before the approval gate or any network call for bounced, suppressed,
+    # missing, or malformed recipients. Holds also apply to dry-run previews.
+    # All agents must re-check price, live link, recipient, and scope at the
+    # LAST send boundary; a forged or stale packet cannot bypass this gate.
+    reason = suppression_reason(packet.lead.email)
+    if reason is None:
+        reason = candidate_hold(
+            company=packet.lead.company, email=packet.lead.email,
+            offer_key=packet.sku_key, price=packet.price,
+            payment_url=packet.sku_url,
+        )
+    if reason is None:
+        try:
+            expected = build_outreach(packet.lead, sku_key=packet.sku_key)
+            if packet.subject != expected.subject or packet.body != expected.body:
+                reason = "packet_content_mismatch"
+        except (ValueError, TypeError, KeyError):
+            reason = "unsupported_or_obsolete_offer"
+    if reason is not None:
+        packet.sent = False
+        packet.send_error = reason
+        return packet
+    if config.DRY_RUN if dry_run is None else dry_run:
         packet.sent = False
         packet.send_error = "dry_run"
         return packet
+    # Refuse unconfigured, incomplete, or review-only commercial content
+    # before touching the approval store or the Resend network.
+    reason, delivery_body = _compliant_delivery_body(packet)
+    if reason is not None:
+        packet.sent = False
+        packet.send_error = reason
+        return packet
     if not packet.lead.eligible_for_outreach:
+        packet.sent = False
         packet.send_error = "verified_email_source_and_consent_required"
         return packet
     if not config.RESEND_API_KEY:
@@ -127,7 +239,7 @@ def send_email(packet: OutreachPacket, dry_run: bool | None = None) -> OutreachP
                 "from": config.EMAIL_FROM,
                 "to": [packet.lead.email],
                 "subject": packet.subject,
-                "text": packet.body,
+                "text": delivery_body,
             }
         ).encode("utf-8")
         req = urllib.request.Request(
@@ -185,9 +297,7 @@ class SalesFleet:
     """Five-agent autonomous sales fleet."""
 
     def __init__(self, sku_key: str | None = None, limit: int | None = None):
-        self.sku_key = sku_key or config.DEFAULT_SKU
-        if self.sku_key not in config.SKU_MAP:
-            raise ValueError("Unsupported sales fleet SKU")
+        self.sku_key = require_offer(sku_key if sku_key is not None else config.DEFAULT_SKU).key
         self.limit = config.MAX_LEADS_PER_RUN if limit is None else limit
 
     def run(self, dry_run: bool | None = None) -> FleetRunResult:
@@ -232,7 +342,7 @@ class SalesFleet:
             dry_run=dry_run,
             leads_sourced=len(leads),
             leads_scored=len(ranked),
-            outreach_ready=len(packets),
+            outreach_ready=sum(1 for p in packets if p.send_error in ("dry_run", "resend_not_configured") or (p.send_error or "").startswith("approval_required:")),
             outreach_sent=sent,
             packets=[
                 {

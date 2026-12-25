@@ -19,10 +19,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List
 
+from agents.sales_fleet.revenue_policy import OFFERS
 
+# Acquisition host the fleet actually probes. Do not treat a personal Pages
+# site as proof the offer storefront is live.
 STOREFRONT = "https://garcar-customer-acquisition-production.up.railway.app/"
-SKU_497 = "https://buy.stripe.com/8x2eVddjf0hQ86Tf0f43S2h"
-SKU_2500 = "https://garcar-followup-review.vercel.app/products/lead-backup-installation/"
+SKU_497 = OFFERS["497"].payment_url
+SKU_2500 = OFFERS["2500"].payment_url
 PAYMENTS_URLS = [
     os.getenv("GARCAR_PAYMENTS_URL", "https://garcar-emergency-payments-production.up.railway.app"),
 ]
@@ -209,7 +212,7 @@ def build_marketing_assets(offers: List[OfferPacket]) -> List[Dict[str, Any]]:
             f"Subject: {o.headline}\n\n"
             f"Hey {{first_name}} —\n\n"
             f"{o.body}\n\n"
-            f"{o.cta}: {o.url}\n\n"
+            "Reply if you want the intake or written-scope details.\n\n"
             f"— Garrett · Grandview / DFW\n"
         )
         assets.append(
@@ -218,8 +221,8 @@ def build_marketing_assets(offers: List[OfferPacket]) -> List[Dict[str, Any]]:
                 "price": o.price,
                 "url": o.url,
                 "email": email,
-                "sms": f"{o.headline} {o.url}",
-                "linkedin": f"{o.headline}\n\n{o.body}\n\n{o.url}",
+                "sms": f"{o.headline} Reply for the intake details.",
+                "linkedin": f"{o.headline}\n\n{o.body}\n\nAsk for intake details.",
             }
         )
     return assets
