@@ -3,19 +3,21 @@ from __future__ import annotations
 
 import os
 
-# Live commercial surface (reconcile with operator if prices change this hour)
-STOREFRONT = os.getenv("GARCAR_STOREFRONT", "https://garrettc123.github.io/")
 from .revenue_policy import OFFERS
 
-# Production links and prices are version-controlled and were read back as
-# active on the Garcar Stripe live account 2026-11-29. Do not silently use
-# environment overrides or retired checkout URLs.
+# Live commercial surface. Payment links are the version-controlled Stripe
+# allowlist (read back 2026-11-29). Do not silently substitute environment
+# overrides or retired checkout URLs, including the obsolete $47 product.
+STOREFRONT = os.getenv(
+    "GARCAR_STOREFRONT",
+    "https://garcar-customer-acquisition-production.up.railway.app/",
+)
 SKU_497 = OFFERS["497"].payment_url
 SKU_2500 = OFFERS["2500"].payment_url
 
 PAYMENTS_BASE = os.getenv(
     "GARCAR_PAYMENTS_URL",
-    "https://garcar-payments.garrettc123.workers.dev",
+    "https://garcar-emergency-payments-production.up.railway.app",
 )
 DEFAULT_SKU = os.getenv("GARCAR_DEFAULT_SKU", "497")
 SKU_MAP = {

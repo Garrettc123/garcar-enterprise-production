@@ -37,7 +37,7 @@ class _Resp:
         return False
 
     def read(self):
-        return b"{}"
+        return b'{"id":"provider-acceptance-for-unit-test"}'
 
 
 # ── G1 backend/nurture.py send_email (SMTP) ──
@@ -158,9 +158,13 @@ def fleet(monkeypatch):
     monkeypatch.setattr(config, "DRY_RUN", False)
     monkeypatch.setattr(config, "RESEND_API_KEY", "placeholder")
     monkeypatch.setattr(config, "APPROVAL_ID", "")
-    # Both addresses pass the commercial verification stage so this fixture
-    # specifically proves that GAR-530 still enforces recipient-bound grants.
-    monkeypatch.setenv("FLEET_VERIFIED_EMAILS", f"{EMAIL},not-approved@example.com")
+    # Both addresses pass commercial verification and consent gates so this
+    # fixture specifically proves that GAR-530 still enforces recipient-bound grants.
+    # example.com is reserved by the lead validator, so the fixture uses a
+    # non-reserved test domain rather than a deliverable customer address.
+    approved = "qa@garcar.io"
+    other = "not-approved@garcar.io"
+    monkeypatch.setenv("FLEET_VERIFIED_EMAILS", f"{approved},{other}")
     # Non-production fixtures: isolate recipient-approval behavior from the
     # separately tested live footer preflight. Do not use as a real address.
     monkeypatch.setenv("FLEET_MAILING_ADDRESS", "P.O. Box 123, Exampleville, TX 76000")
@@ -170,9 +174,10 @@ def fleet(monkeypatch):
 
     monkeypatch.setattr(urllib.request, "urlopen", rec)
 
-    def packet(email=EMAIL):
+    def packet(email=approved):
         lead = Lead(company="Co", contact_name="L", email=email, title="Owner",
-                    vertical="HVAC", city="Dallas", source="test")
+                    vertical="HVAC", city="Dallas", source="env", email_verified=True,
+                    source_id="isolated-test-row", consent_basis="requested_contact")
         return mod.build_outreach(lead, sku_key="497")
 
     return mod, config, rec, packet
@@ -194,9 +199,9 @@ def test_g3_fleet_dry_run_never_reaches_gate(gate_env, fleet, monkeypatch):
 
 def test_g3_fleet_sends_only_to_approved_recipients(gate_env, grant, fleet, monkeypatch):
     mod, config, rec, packet = fleet
-    pid = grant("--action", "send.email", "--to", EMAIL, "--uses", "1")
+    pid = grant("--action", "send.email", "--to", "qa@garcar.io", "--uses", "1")
     monkeypatch.setattr(config, "APPROVAL_ID", pid)
-    assert mod.send_email(packet("not-approved@example.com")).send_error == "approval_required:recipient_not_approved"
+    assert mod.send_email(packet("not-approved@garcar.io")).send_error == "approval_required:recipient_not_approved"
     assert mod.send_email(packet()).sent is True
     assert len(rec.calls) == 1
 
@@ -322,4 +327,4 @@ def test_g7_welcome_email_stub_is_gated(gate_env, grant):
     out = asyncio.run(mod.send_welcome_email(EMAIL, "L"))
     assert out["status"] == "refused"
     pid = grant("--action", "send.email", "--to", EMAIL)
-    assert asyncio.run(mod.send_welcome_email(EMAIL, "L", approval_id=pid))["status"] == "queued"
+    assert asyncio.run(mod.send_welcome_email(EMAIL, "L", approval_id=pid))["reason"] == "welcome_delivery_unconfigured"
