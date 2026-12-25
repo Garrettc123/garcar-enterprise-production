@@ -21,9 +21,10 @@ from typing import Any, Dict, List
 
 
 STOREFRONT = "https://garrettc123.github.io/"
-SKU_497 = "https://buy.stripe.com/8x2eVddjf0hQ86Tf0f43S2h"
-SKU_2500 = "https://buy.stripe.com/6oUaEX4MJ0hQevhf0f43S2i"
-SKU_47 = "https://buy.stripe.com/dRm8wPbb72pY2Mz8BR43S1D"
+from agents.sales_fleet.revenue_policy import OFFERS
+
+SKU_497 = OFFERS["497"].payment_url
+SKU_2500 = OFFERS["2500"].payment_url
 PAYMENTS_URLS = [
     os.getenv("GARCAR_PAYMENTS_URL", "https://garcar-payments.garrettc123.workers.dev"),
     "https://garcar-payments.vercel.app",
@@ -96,7 +97,6 @@ def probe_infrastructure() -> Dict[str, Any]:
     skus = {
         "497": _http(SKU_497),
         "2500": _http(SKU_2500),
-        "47": _http(SKU_47),
     }
     return {
         "storefront": storefront,
@@ -172,7 +172,7 @@ def detect_pains(health: Dict[str, Any]) -> List[PainPoint]:
             domain="pipeline",
             severity=8,
             title="Lead response gap — agent in showing, no backup owner",
-            evidence="Canonical ICP pain for DFW teams; storefront validated",
+            evidence="ICP hypothesis only; no buyer-specific loss or gap is proven",
             auto_fixable=False,
             fix_action="Sell $497 list review then $2,500 CRM install",
             monetization=f"$497 {SKU_497} · $2,500 {SKU_2500}",
@@ -185,7 +185,7 @@ def detect_pains(health: Dict[str, Any]) -> List[PainPoint]:
             domain="pipeline",
             severity=7,
             title="HubSpot deals stuck — $0 closed stranger cash",
-            evidence="Operator anchor $0; TEST $47; $299 diagnostics open",
+            evidence="Not verified against current CRM; do not infer a customer problem or paid result",
             auto_fixable=True,
             fix_action="Generate outreach packets; enable fleet live send with verified emails",
             monetization="Convert stalled diagnostics into Payment Link clicks",
@@ -211,7 +211,7 @@ def detect_pains(health: Dict[str, Any]) -> List[PainPoint]:
             domain="marketing",
             severity=6,
             title="HubSpot contacts lack verified emails for outbound",
-            evidence="133 contacts; bulk Independent Dallas names — need email enrichment",
+            evidence="Contact counts and verification status not independently refreshed",
             auto_fixable=True,
             fix_action="FLEET_LEAD_JSON with verified emails before Resend live",
             monetization="Email-ready ICP is the outbound conversion path",
@@ -248,18 +248,6 @@ def build_offers(pains: List[PainPoint]) -> List[OfferPacket]:
             ),
             cta="Pay $2,500 — install",
         ),
-        OfferPacket(
-            sku="47",
-            price=47,
-            url=SKU_47,
-            pain_ids=["customer.lead_response_gap"],
-            headline="48-hour map of where Texas shops lose jobs after the lead hits",
-            body=(
-                "Contractor / trades variant. First response gap is usually the money. "
-                "Map delivered to email. If wrong, say so."
-            ),
-            cta="Pay $47 — get the map",
-        ),
     ]
 
 
@@ -270,7 +258,7 @@ def build_marketing_assets(offers: List[OfferPacket]) -> List[Dict[str, Any]]:
             f"Subject: {o.headline}\n\n"
             f"Hey {{first_name}} —\n\n"
             f"{o.body}\n\n"
-            f"{o.cta}: {o.url}\n\n"
+            "Reply if you want the intake or written-scope details.\n\n"
             f"— Garrett · Grandview / DFW\n"
         )
         assets.append(
@@ -279,8 +267,8 @@ def build_marketing_assets(offers: List[OfferPacket]) -> List[Dict[str, Any]]:
                 "price": o.price,
                 "url": o.url,
                 "email": email,
-                "sms": f"{o.headline} {o.url}",
-                "linkedin": f"{o.headline}\n\n{o.body}\n\n{o.url}",
+                "sms": f"{o.headline} Reply for the intake details.",
+                "linkedin": f"{o.headline}\n\n{o.body}\n\nAsk for intake details.",
             }
         )
     return assets
@@ -308,8 +296,8 @@ def operator_moves(pains: List[PainPoint], health: Dict[str, Any]) -> List[str]:
         moves.append(
             "CRITICAL: Deploy payments edge — CLOUDFLARE_API_TOKEN + wrangler deploy; confirm /health 200"
         )
-    moves.append("Paste DFW team-lead emails into FLEET_LEAD_JSON secret")
-    moves.append("Add RESEND_API_KEY; run Sales Fleet live=true or send marketing assets manually")
+    moves.append("Verify source, company, recipient permissions and suppression for real buyer leads")
+    moves.append("Approve specific recipient and copy under GAR-530 only after verifying consent and scope")
     moves.append("On $497 pay: fulfill same day from lead list to gwc2780@gmail.com")
     return moves
 

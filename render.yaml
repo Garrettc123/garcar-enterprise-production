@@ -16,6 +16,16 @@ services:
         sync: false
       - key: SMTP_PASS
         sync: false
+      - key: PARALLEL_API_KEY
+        sync: false
+      - key: PARALLEL_WEBHOOK_SECRET
+        sync: false
+      - key: PARALLEL_WEBHOOK_URL
+        sync: false
+      - key: PARALLEL_DAILY_BUDGET_USD
+        value: "5"
+      - key: PARALLEL_MAX_TASK_PROCESSOR
+        value: base
       - key: BASE_URL
         value: https://garcar-platform.onrender.com
       - key: ALLOWED_ORIGINS

@@ -1,9 +1,10 @@
 """Lead source for the Sales Fleet.
 
 Uses:
-1. Seed ICP list (always available — no key required)
-2. Optional Apollo when APOLLO_API_KEY is set
-3. Optional env FLEET_LEAD_JSON for operator-pasted lists
+1. Optional Apollo when APOLLO_API_KEY is set
+2. Optional env FLEET_LEAD_JSON for operator-provided leads
+
+No sample or fabricated leads are injected when data sources are empty.
 """
 from __future__ import annotations
 
@@ -31,19 +32,6 @@ class Lead:
         return asdict(self)
 
 
-# Seed ICP — DFW / North Texas trades. Expand via Apollo or paste list.
-SEED_LEADS: List[Lead] = [
-    Lead("Summit Roofing TX", "Marcus", None, "Owner", "roofing", "Fort Worth", "seed"),
-    Lead("Bluebonnet HVAC", "Elena", None, "Owner", "HVAC", "Arlington", "seed"),
-    Lead("Lone Star Plumbing Co", "Derek", None, "President", "plumbing", "Dallas", "seed"),
-    Lead("Cleburne Electric Pros", "James", None, "Founder", "electrical", "Cleburne", "seed"),
-    Lead("Grandview GC Partners", "Ryan", None, "Principal", "general contractor", "Grandview", "seed"),
-    Lead("DFW Air & Heat", "Sofia", None, "GM", "HVAC", "Irving", "seed"),
-    Lead("Trinity Valley Roofing", "Chris", None, "Owner", "roofing", "Waxahachie", "seed"),
-    Lead("North Texas Drain & Pipe", "Luis", None, "Owner", "plumbing", "Denton", "seed"),
-    Lead("Metroplex Build Group", "Amanda", None, "VP Operations", "general contractor", "Plano", "seed"),
-    Lead("Hill Country HVAC South", "Kevin", None, "Owner", "HVAC", "Burleson", "seed"),
-]
 
 
 def load_env_leads() -> List[Lead]:
@@ -60,12 +48,12 @@ def load_env_leads() -> List[Lead]:
             continue
         out.append(
             Lead(
-                company=str(row.get("company") or "Unknown"),
+                company=str(row.get("company") or ""),
                 contact_name=str(row.get("contact_name") or row.get("name") or "there"),
                 email=row.get("email"),
-                title=str(row.get("title") or "Owner"),
-                vertical=str(row.get("vertical") or "HVAC"),
-                city=str(row.get("city") or "DFW"),
+                title=str(row.get("title") or ""),
+                vertical=str(row.get("vertical") or ""),
+                city=str(row.get("city") or ""),
                 source="env",
             )
         )
@@ -108,15 +96,15 @@ def fetch_apollo_leads(limit: int = 20) -> List[Lead]:
             email = None
         out.append(
             Lead(
-                company=str(org.get("name") or "Unknown Co"),
+                company=str(org.get("name") or ""),
                 contact_name=str(
                     (p.get("first_name") or "") + " " + (p.get("last_name") or "")
                 ).strip()
                 or "there",
                 email=email,
-                title=str(p.get("title") or "Owner"),
+                title=str(p.get("title") or ""),
                 vertical=_guess_vertical(org.get("name") or "", p.get("headline") or ""),
-                city=str((p.get("city") or org.get("city") or "Texas")),
+                city=str((p.get("city") or org.get("city") or "")),
                 source="apollo",
             )
         )
@@ -128,7 +116,7 @@ def _guess_vertical(name: str, headline: str) -> str:
     for v in config.ICP_VERTICALS:
         if v.lower() in blob:
             return v
-    return "HVAC"
+    return ""
 
 
 def source_leads(limit: int | None = None) -> List[Lead]:
@@ -136,8 +124,6 @@ def source_leads(limit: int | None = None) -> List[Lead]:
     leads: List[Lead] = []
     leads.extend(load_env_leads())
     leads.extend(fetch_apollo_leads(limit=limit))
-    if len(leads) < limit:
-        leads.extend(SEED_LEADS)
     seen = set()
     unique: List[Lead] = []
     for lead in leads:

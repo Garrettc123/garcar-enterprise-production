@@ -158,6 +158,13 @@ def fleet(monkeypatch):
     monkeypatch.setattr(config, "DRY_RUN", False)
     monkeypatch.setattr(config, "RESEND_API_KEY", "placeholder")
     monkeypatch.setattr(config, "APPROVAL_ID", "")
+    # Both addresses pass the commercial verification stage so this fixture
+    # specifically proves that GAR-530 still enforces recipient-bound grants.
+    monkeypatch.setenv("FLEET_VERIFIED_EMAILS", f"{EMAIL},not-approved@example.com")
+    # Non-production fixtures: isolate recipient-approval behavior from the
+    # separately tested live footer preflight. Do not use as a real address.
+    monkeypatch.setenv("FLEET_MAILING_ADDRESS", "P.O. Box 123, Exampleville, TX 76000")
+    monkeypatch.setenv("FLEET_UNSUBSCRIBE_URL", "https://example.org/unsubscribe")
     rec = Recorder(_Resp())
     import urllib.request
 
@@ -166,7 +173,7 @@ def fleet(monkeypatch):
     def packet(email=EMAIL):
         lead = Lead(company="Co", contact_name="L", email=email, title="Owner",
                     vertical="HVAC", city="Dallas", source="test")
-        return mod.OutreachPacket(lead=lead, subject="s", body="b", sku_key="47", sku_url="u", price=47)
+        return mod.build_outreach(lead, sku_key="497")
 
     return mod, config, rec, packet
 
