@@ -12,7 +12,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from .contracts import BadHandoff, parse_handoff, MAX_BODY_BYTES
-from .db import PayloadConflict, check_ready, record_receipt
+from .db import PayloadConflict, check_ready, record_receipt_with_status
 from .http_guard import RequestGuard
 
 app = FastAPI(title="Garcar fulfillment intake", docs_url=None, redoc_url=None, openapi_url=None)
@@ -63,7 +63,7 @@ async def accept_handoff(request: Request):
     except BadHandoff as exc:
         return JSONResponse(status_code=422, content={"error": str(exc)})
     try:
-        inserted = record_receipt(message, digest)
+        inserted, processing_status = record_receipt_with_status(message, digest)
     except PayloadConflict:
         return JSONResponse(status_code=409, content={"error": "idempotency_conflict"})
     except Exception:
@@ -71,7 +71,7 @@ async def accept_handoff(request: Request):
     return JSONResponse(status_code=202 if inserted else 200, content={
         "accepted": True,
         "duplicate": not inserted,
-        "processing_status": "RECEIVED_UNFULFILLED",
+        "processing_status": processing_status,
         "payment_reference": message["payment_reference"],
         "revenue_verification": "upstream_stripe_reconciliation_required",
     })

@@ -80,12 +80,12 @@ class APITests(unittest.TestCase):
             self.assertEqual(self.client.post("/v1/fulfillment", json=sample()).status_code, 503)
     def test_wrong_auth_rejected_without_database(self):
         with patch.dict(os.environ, {"FULFILLMENT_WEBHOOK_TOKEN": KEY}):
-            with patch("enterprise.api.record_receipt", side_effect=AssertionError("DB must not be called")):
+            with patch("enterprise.api.record_receipt_with_status", side_effect=AssertionError("DB must not be called")):
                 result = self.client.post("/v1/fulfillment", json=sample(), headers={"Authorization": "Bearer invalid"})
                 self.assertEqual(result.status_code, 401)
     def test_real_receipt_contract_passes_once(self):
         with patch.dict(os.environ, {"FULFILLMENT_WEBHOOK_TOKEN": KEY}):
-            with patch("enterprise.api.record_receipt", return_value=True) as store:
+            with patch("enterprise.api.record_receipt_with_status", return_value=(True, "RECEIVED_UNFULFILLED")) as store:
                 headers={"Authorization": "Bearer " + KEY, "Idempotency-Key": "pi_fixture_only"}
                 result=self.client.post("/v1/fulfillment", json=sample(), headers=headers)
                 self.assertEqual(result.status_code, 202)
@@ -94,13 +94,13 @@ class APITests(unittest.TestCase):
     def test_same_reference_conflicting_payload_rejected(self):
         from enterprise.db import PayloadConflict
         with patch.dict(os.environ, {"FULFILLMENT_WEBHOOK_TOKEN": KEY}):
-            with patch("enterprise.api.record_receipt", side_effect=PayloadConflict()):
+            with patch("enterprise.api.record_receipt_with_status", side_effect=PayloadConflict()):
                 result=self.client.post("/v1/fulfillment", json=sample(), headers={
                     "Authorization": "Bearer "+KEY, "Idempotency-Key": "pi_fixture_only"})
                 self.assertEqual(result.status_code, 409)
     def test_database_unavailable_fails_closed(self):
         with patch.dict(os.environ, {"FULFILLMENT_WEBHOOK_TOKEN": KEY}):
-            with patch("enterprise.api.record_receipt", side_effect=RuntimeError("unavailable")):
+            with patch("enterprise.api.record_receipt_with_status", side_effect=RuntimeError("unavailable")):
                 result=self.client.post("/v1/fulfillment", json=sample(), headers={
                     "Authorization": "Bearer "+KEY, "Idempotency-Key": "pi_fixture_only"})
                 self.assertEqual(result.status_code, 503)

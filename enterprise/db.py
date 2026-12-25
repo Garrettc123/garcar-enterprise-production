@@ -50,6 +50,12 @@ def check_ready():
 
 def record_receipt(message: dict, digest: str) -> bool:
     """True if inserted; False for same-payload replay. Conflict never overwrites."""
+    inserted, _ = record_receipt_with_status(message, digest)
+    return inserted
+
+
+def record_receipt_with_status(message: dict, digest: str) -> tuple[bool, str]:
+    """Return the actual stored processing state for a new or replayed handoff."""
     with connect() as db:
         with db.cursor() as cur:
             cur.execute(
@@ -58,18 +64,19 @@ def record_receipt(message: dict, digest: str) -> bool:
                     offer_name, customer_email, stripe_created_at, fulfill_hours)
                    VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)
                    ON CONFLICT (payment_reference) DO NOTHING
-                   RETURNING payment_reference""",
+                   RETURNING processing_status""",
                 (message["payment_reference"], digest, message["amount_minor"],
                  message["currency"], message["sku"], message["offer_name"],
                  message["customer_email"], message["created_at"], message["fulfill_hours"]),
             )
-            if cur.fetchone() is not None:
-                return True
+            inserted = cur.fetchone()
+            if inserted is not None:
+                return True, inserted[0]
             cur.execute(
-                "SELECT payload_sha256 FROM fulfillment_receipts WHERE payment_reference = %s",
+                "SELECT payload_sha256, processing_status FROM fulfillment_receipts WHERE payment_reference = %s",
                 (message["payment_reference"],),
             )
             row = cur.fetchone()
             if row and row[0] == digest:
-                return False
+                return False, row[1]
             raise PayloadConflict("same payment reference, changed payload")
